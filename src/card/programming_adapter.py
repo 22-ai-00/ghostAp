@@ -85,6 +85,11 @@ _PROGRAMMING_MAX_TOTAL_BLOCKS = (
 _PROGRAMMING_MAX_COMPLETED_TOOL_BLOCKS = _PROGRAMMING_MAX_TOTAL_BLOCKS
 _PROCESS_REPLAY_MAX_EVENTS = 2048
 _PROCESS_REPLAY_MAX_BYTES = 2 * 1024 * 1024
+_MAX_MAIN_TRANSCRIPT_CHARS = 256_000
+_TICKER_MEDIUM_QUIET_S = 300.0
+_TICKER_MEDIUM_INTERVAL_S = 20.0
+_TICKER_DEEP_QUIET_S = 1800.0
+_TICKER_DEEP_INTERVAL_S = 60.0
 _COT_DEGRADED_BANNER = (
     "COT 过程通道暂不可用；完整过程已切换到主卡，"
     "任务继续执行，无需重试。"
@@ -223,6 +228,7 @@ class ProgrammingCardSession:
         self._ticker = None
         self._last_ticker_update_at: float | None = None
         self._ticker_update_min_interval = 5.0
+        self._last_content_activity_at: float = time.monotonic()
         # TimerScheduler callbacks must stay lightweight. In production, ticker
         # metadata dispatch is submitted to the shared delivery pool so the
         # scheduler thread never runs reduce/render/delivery inline. Tests that
@@ -291,6 +297,7 @@ class ProgrammingCardSession:
         """
         from src.acp.models import ACPEventType
 
+        self._last_content_activity_at = time.monotonic()
         card_event = None
         if acp_event.event_type is ACPEventType.IMAGE_CHUNK:
             if self._handle_agent_image_event(acp_event):
@@ -1329,6 +1336,45 @@ class ProgrammingCardSession:
             bridge_phrase="续接：",
         )
 
+    def _bound_main_text_transcript_unlocked(self) -> None:
+        non_trusted_chars = sum(
+            len(entry_text)
+            for entry_id, entry_text in self._main_text_transcript
+            if not entry_id.startswith("_trusted_final_answer:")
+        )
+        while non_trusted_chars > _MAX_MAIN_TRANSCRIPT_CHARS:
+            oldest_evictable_idx = next(
+                (
+                    idx
+                    for idx, (entry_id, _) in enumerate(
+                        self._main_text_transcript[:-1]
+                    )
+                    if not entry_id.startswith("_trusted_final_answer:")
+                ),
+                None,
+            )
+            if oldest_evictable_idx is not None:
+                _, removed_text = self._main_text_transcript.pop(oldest_evictable_idx)
+                non_trusted_chars -= len(removed_text)
+                continue
+            target_idx = next(
+                (
+                    idx
+                    for idx, (entry_id, _) in enumerate(self._main_text_transcript)
+                    if not entry_id.startswith("_trusted_final_answer:")
+                ),
+                None,
+            )
+            if target_idx is None:
+                break
+            target_id, target_text = self._main_text_transcript[target_idx]
+            other_non_trusted = non_trusted_chars - len(target_text)
+            allowable = max(2, _MAX_MAIN_TRANSCRIPT_CHARS - other_non_trusted)
+            if len(target_text) > allowable:
+                tail = target_text[-(allowable - 1) :]
+                self._main_text_transcript[target_idx] = (target_id, "…" + tail)
+            break
+
     def _record_main_text(self, block_id: str, text: str) -> None:
         if not text:
             return
@@ -1344,6 +1390,7 @@ class ProgrammingCardSession:
                 )
             else:
                 self._main_text_transcript.append((block_id, text.lstrip("\n")))
+            self._bound_main_text_transcript_unlocked()
 
     def _is_trusted_main_final_answer(
         self,
@@ -1593,6 +1640,14 @@ class ProgrammingCardSession:
         if ticker is not None:
             ticker.stop()
 
+    def _effective_ticker_min_interval(self, now: float) -> float:
+        quiet_s = max(0.0, now - self._last_content_activity_at)
+        if quiet_s >= _TICKER_DEEP_QUIET_S:
+            return max(self._ticker_update_min_interval, _TICKER_DEEP_INTERVAL_S)
+        if quiet_s >= _TICKER_MEDIUM_QUIET_S:
+            return max(self._ticker_update_min_interval, _TICKER_MEDIUM_INTERVAL_S)
+        return self._ticker_update_min_interval
+
     def _on_ticker_frame(self, frame: str) -> None:
         if not frame or self._rotator.current.closed:
             return
@@ -1605,7 +1660,7 @@ class ProgrammingCardSession:
         now = time.monotonic()
         if (
             self._last_ticker_update_at is not None
-            and now - self._last_ticker_update_at < self._ticker_update_min_interval
+            and now - self._last_ticker_update_at < self._effective_ticker_min_interval(now)
         ):
             return
         self._last_ticker_update_at = now

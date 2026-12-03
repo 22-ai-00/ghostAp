@@ -11,7 +11,14 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from ..acp import ACPEvent, ACPEventType, PromptResult, run_prompt_with_continuation
+from ..acp import (
+    ACPEvent,
+    ACPEventType,
+    PromptResult,
+    run_prompt_across_execution_windows,
+    run_prompt_with_continuation,
+)
+from ..acp.execution_windows import resolve_configured_execution_windows
 from ..acp.outcome import PromptAssessment, PromptOutcome, classify_prompt_result
 from ..agent_session import create_engine_session
 from ..agent_session.backend_resolver import resolve_cwd
@@ -232,11 +239,21 @@ class DeepEngine(BaseEngine):
                 prompt = self._build_deep_prompt(requirement_text)
 
                 on_event = self._make_on_event(callbacks)
-                timeout = (
+                raw_timeout = (
                     self.settings.coco_execution_timeout
                     if self._agent_type == "coco"
                     else self.settings.claude_execution_timeout
                 )
+                if (
+                    not isinstance(raw_timeout, bool)
+                    and isinstance(raw_timeout, (int, float))
+                    and raw_timeout <= 0
+                ):
+                    from ..config.settings import UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S
+
+                    timeout: float | int = float(UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S)
+                else:
+                    timeout = raw_timeout
                 result, assessment = self._send_prompt_autonomously(
                     prompt,
                     on_event,
@@ -394,17 +411,84 @@ class DeepEngine(BaseEngine):
             self._renderer.reset()
             self._planning_done_fired = False
 
+        def _execute_window(
+            window_session: _RetryingPromptSession,
+            window_prompt: str,
+        ):
+            return run_prompt_with_continuation(
+                window_session,
+                window_prompt,
+                on_event=on_event,
+                timeout_s=timeout,
+                finalization_reserve_s=max(
+                    0,
+                    int(getattr(self.settings, "programming_finalization_reserve_s", 0) or 0),
+                ),
+                finalization_task_text=prompt,
+            )
+
+        def _resume_window(
+            retired_session: _RetryingPromptSession,
+            provider_session_id: str,
+        ) -> _RetryingPromptSession:
+            if self._run_state != EngineRunState.RUNNING:
+                raise RuntimeError("Deep execution stopped before window rollover")
+            raw_old = getattr(retired_session, "_session", self._session)
+            if raw_old is not None and callable(getattr(raw_old, "close", None)):
+                try:
+                    raw_old.close()
+                except Exception:
+                    logger.warning(
+                        "[Deep] Failed to close retired session before rollover",
+                        exc_info=True,
+                    )
+            resumed_raw = create_engine_session(
+                agent_type=self._agent_type,
+                cwd=resolve_cwd(self._agent_type, self.root_path),
+                on_rate_limit=getattr(self, "_on_rate_limit", None),
+                model_name=self._model_name,
+            )
+            resume_timeout = max(
+                60.0,
+                float(getattr(self.settings, "acp_startup_timeout", 60) or 60),
+            )
+            load_fn = getattr(resumed_raw, "load_session", None)
+            if not callable(load_fn):
+                if callable(getattr(resumed_raw, "close", None)):
+                    try:
+                        resumed_raw.close()
+                    except Exception:
+                        pass
+                raise RuntimeError("Deep session backend does not support resume")
+            try:
+                load_fn(provider_session_id, timeout=resume_timeout)
+            except Exception:
+                if callable(getattr(resumed_raw, "close", None)):
+                    try:
+                        resumed_raw.close()
+                    except Exception:
+                        pass
+                raise
+            self._session = resumed_raw
+            return _RetryingPromptSession(resumed_raw, _before_retry)
+
+        def _on_window_rollover(next_window: int, max_windows: int) -> None:
+            limit_label = "unlimited" if max_windows <= 0 else str(max_windows)
+            logger.warning(
+                "[Deep] 自动续开执行窗口: window=%d/%s",
+                next_window,
+                limit_label,
+            )
+
         session = _RetryingPromptSession(self._session, _before_retry)
-        execution = run_prompt_with_continuation(
+        execution = run_prompt_across_execution_windows(
             session,
             prompt,
-            on_event=on_event,
-            timeout_s=timeout,
-            finalization_reserve_s=max(
-                0,
-                int(getattr(self.settings, "programming_finalization_reserve_s", 0) or 0),
-            ),
-            finalization_task_text=prompt,
+            task_scope=prompt,
+            max_windows=resolve_configured_execution_windows(self.settings),
+            execute_window=_execute_window,
+            resume_window=_resume_window,
+            on_window_rollover=_on_window_rollover,
         )
         if execution.automatic_continuations:
             logger.info(

@@ -331,12 +331,23 @@ class TestWorkflowTimeoutSettings:
 
 
 class TestProgrammingExecutionWindowSettings:
-    def test_default_allows_four_bounded_windows(self):
+    def test_defaults_support_long_horizon_execution(self):
         settings = Settings(_env_file=None)
 
-        assert settings.programming_max_execution_windows == 4
+        assert settings.programming_max_execution_windows == 0
+        assert settings.programming_agent_idle_timeout_s == 0
+        assert settings.coco_execution_timeout == 86400
+        assert settings.claude_execution_timeout == 86400
 
-    @pytest.mark.parametrize("value", [0, -1, 25])
+    @pytest.mark.parametrize("value", [0, 1, 4, 24, 1000])
+    def test_accepts_valid_window_limits(self, value: int):
+        settings = Settings(
+            _env_file=None,
+            programming_max_execution_windows=value,
+        )
+        assert settings.programming_max_execution_windows == value
+
+    @pytest.mark.parametrize("value", [-1, 1001])
     def test_rejects_unsafe_window_limits(self, value: int):
         with pytest.raises(Exception):
             Settings(

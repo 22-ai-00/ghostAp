@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Optional
 
@@ -15,6 +16,7 @@ from ..emoji import EmojiReaction
 from ..message_formatter import FeishuMessageFormatter as fmt
 from .programming_support import (
     _append_execution_notice,
+    _configured_execution_timeout,
     _configured_execution_windows,
     _configured_finalization_reserve,
     _configured_programming_idle_timeout,
@@ -602,28 +604,65 @@ class ProgrammingExecutionMixin:
         from ...card.hooks import EmojiHook
         from ...repo_lock import get_repo_lock_heartbeat_interval
         from ...tasking import get_current_task_run_id
-        from ...thread import get_current_thread_id
+        from ...thread import get_current_thread_id, get_thread_manager
         from ...utils.heartbeat import RepoLockHeartbeat
 
-        timeout = self.settings.coco_execution_timeout if self.is_coco else self.settings.claude_execution_timeout
+        timeout = _configured_execution_timeout(self.settings, is_coco=self.is_coco)
         update_count = [0]
         touch_interval = get_repo_lock_heartbeat_interval(_repo_lock_mgr)
         _repo_lock_owner_id = get_current_task_run_id()
+        active_session = [session]
+        thread_id = get_current_thread_id()
         heartbeat_stop = threading.Event()
-        if _repo_lock_mgr and _root_path:
-            heartbeat = RepoLockHeartbeat(
-                heartbeat_stop,
-                lambda: _repo_lock_mgr.touch(
-                    _root_path,
-                    chat_id,
-                    owner_id=_repo_lock_owner_id,
-                ),
-                interval=touch_interval,
-                name=f"prog-{_root_path}",
-            )
-            heartbeat.start()
-        else:
-            heartbeat = None
+
+        def _heartbeat_touch() -> None:
+            if _repo_lock_mgr and _root_path:
+                try:
+                    _repo_lock_mgr.touch(
+                        _root_path,
+                        chat_id,
+                        owner_id=_repo_lock_owner_id,
+                    )
+                except Exception as exc:
+                    logger.debug("RepoLock heartbeat touch failed: %s", exc)
+            ctx = getattr(self, "ctx", None)
+            linker = getattr(ctx, "message_linker", None)
+            if callable(getattr(linker, "touch", None)):
+                for target_id in (message_id, card_message_id):
+                    if target_id:
+                        try:
+                            linker.touch(target_id)
+                        except Exception as exc:
+                            logger.debug("MessageLinker touch failed: %s", exc)
+            mapper = getattr(ctx, "message_mapper", None)
+            if callable(getattr(mapper, "touch", None)):
+                for target_id in (message_id, card_message_id):
+                    if target_id:
+                        try:
+                            mapper.touch(target_id)
+                        except Exception as exc:
+                            logger.debug("MessageProjectMapper touch failed: %s", exc)
+            if thread_id:
+                try:
+                    tm = getattr(ctx, "thread_manager", None) or get_thread_manager()
+                    if callable(getattr(tm, "touch", None)):
+                        tm.touch(thread_id)
+                except Exception as exc:
+                    logger.debug("ThreadManager touch failed: %s", exc)
+            cur_session = active_session[0]
+            if cur_session is not None:
+                try:
+                    cur_session.last_active = time.time()
+                except Exception:
+                    pass
+
+        heartbeat = RepoLockHeartbeat(
+            heartbeat_stop,
+            _heartbeat_touch,
+            interval=touch_interval,
+            name=f"prog-{_root_path or chat_id}",
+        )
+        heartbeat.start()
 
         renderer = ACPEventRenderer() if prog_session is None else None
         image_keys: list[str] = []
@@ -682,10 +721,8 @@ class ProgrammingExecutionMixin:
         prompt_stop_reason = "exception"
         terminal_notice = ""
         terminal_exception: Exception | None = None
-        active_session = [session]
         entered_finalization = [False]
         retired_session_objects: set[int] = set()
-        thread_id = get_current_thread_id()
 
         def _start_finalization() -> None:
             entered_finalization[0] = True
@@ -791,6 +828,7 @@ class ProgrammingExecutionMixin:
                 thread_id=thread_id,
             )
             active_session[0] = resumed
+            self._apply_saved_runtime_settings(resumed, project, chat_id)
             if thread_id and project:
                 self._register_thread_context(
                     thread_id,
@@ -804,11 +842,12 @@ class ProgrammingExecutionMixin:
             next_window: int,
             max_windows: int,
         ) -> None:
+            limit_label = "unlimited" if max_windows <= 0 else str(max_windows)
             logger.warning(
-                "%s ACP任务自动续开执行窗口: window=%d/%d",
+                "%s ACP任务自动续开执行窗口: window=%d/%s",
                 self.mode_name,
                 next_window,
-                max_windows,
+                limit_label,
             )
             if prog_session is not None:
                 prog_session.begin_continuation_turn()

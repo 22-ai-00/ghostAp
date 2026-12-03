@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 _MIN_PRIMARY_TIMEOUT_S = 60.0
 _MAX_RESERVE_RATIO = 1.0 / 3.0
 _TASK_EXCERPT_CHARS = 12_000
+_MAX_EARLY_IDLE_RECOVERIES = 2
+FINALIZATION_COMPLETE_MARKER = "[GHOSTAP_FINALIZATION_TASK_COMPLETE]"
 # SyncACPSession may spend up to 2s sending cancel and 5s draining the prompt,
 # then up to 17s closing its transport and loop.  Leave a small scheduling
 # margin so the retirement callback remains inside the configured wall budget.
@@ -93,13 +95,20 @@ def _poison_and_retire(
         callback(session, max(0.0, deadline - _monotonic()))
 
 
-def _notify_finalization_start(callback: Callable[[], None] | None) -> None:
+def _notify_optional_hook(
+    callback: Callable[[], None] | None,
+    error_message: str,
+) -> None:
     if callback is None:
         return
     try:
         callback()
     except Exception:
-        logger.warning("prompt finalization callback failed", exc_info=True)
+        logger.warning(error_message, exc_info=True)
+
+
+def _notify_finalization_start(callback: Callable[[], None] | None) -> None:
+    _notify_optional_hook(callback, "prompt finalization callback failed")
 
 
 def _retire_after_timeout(
@@ -161,10 +170,26 @@ def _pause_active_goal_before_finalization(
         raise
 
 
-def _build_finalization_prompt(original_task: str, reserve_s: float | int) -> str:
+def _truncate_task_excerpt(original_task: str) -> str:
     task = str(original_task or "").strip()
-    if len(task) > _TASK_EXCERPT_CHARS:
-        task = task[:_TASK_EXCERPT_CHARS] + "\n…（原任务已截断）"
+    if len(task) <= _TASK_EXCERPT_CHARS:
+        return task
+    return task[:_TASK_EXCERPT_CHARS] + "\n…（原任务已截断）"
+
+
+def _build_early_idle_recovery_prompt(original_task: str) -> str:
+    task = _truncate_task_excerpt(original_task)
+    return (
+        "[GhostAP 空闲中断自动恢复]\n"
+        "上一轮因长时间无流式事件输出触发空闲中断，但当前执行窗口时间预算仍充足。"
+        "请检查工作区与任务状态，继续执行并完成原任务（无需重做已完成部分）。\n\n"
+        "[原始用户任务]\n"
+        f"{task}"
+    )
+
+
+def _build_finalization_prompt(original_task: str, reserve_s: float | int) -> str:
+    task = _truncate_task_excerpt(original_task)
     return (
         "[GhostAP 运行时收尾指令]\n"
         f"当前任务已进入预留收尾阶段，剩余执行预算最多 {reserve_s} 秒。"
@@ -175,7 +200,12 @@ def _build_finalization_prompt(original_task: str, reserve_s: float | int) -> st
         "请只做有界的其余收尾："
         "保存当前已完成成果；整理已经取得的验证结果，不要启动新的验证；"
         "执行完成原任务所需的提交、推送或其他动作；如仍有未完成项，必须如实列出，不能伪装成功。"
-        "务必在本轮结束前给出完整最终答复。\n\n"
+        "务必在本轮结束前给出完整最终答复。"
+        "不要把尚未完成的原始任务步骤标为已完成；若原始任务的全部目标与必要验证此前均已彻底完成、"
+        "没有任何遗留事项，请在答复末尾单独输出一行 "
+        f"{FINALIZATION_COMPLETE_MARKER}；"
+        "只要仍有任何未完成步骤、未通过或被中断的验证，严禁输出该标记，"
+        "GhostAP 将在新执行窗口自动恢复当前会话继续完成剩余任务。\n\n"
         "[原始用户任务（仅用于限定收尾范围）]\n"
         "以下文本用于限定收尾范围。\n"
         "<original_user_task>\n"
@@ -221,6 +251,108 @@ def _send_primary_prompt(
     return session.send_prompt(text, **kwargs)
 
 
+def _is_idle_timeout_signal(
+    primary_result: PromptResult | None,
+    primary_error: TimeoutError | None,
+) -> bool:
+    """Return True only when the primary turn stopped due to idle detection."""
+    if primary_error is not None:
+        seen: set[int] = set()
+        pending: list[BaseException] = [primary_error]
+        while pending:
+            exc = pending.pop()
+            if id(exc) in seen:
+                continue
+            seen.add(id(exc))
+            detail = str(exc)
+            normalized = detail.casefold()
+            if (
+                "空闲超时" in detail
+                or "idle_timeout" in normalized
+                or "idle timeout" in normalized
+            ):
+                return True
+            if exc.__cause__ is not None:
+                pending.append(exc.__cause__)
+            if exc.__context__ is not None:
+                pending.append(exc.__context__)
+        return False
+    detail = str(getattr(primary_result, "text", "") or "")
+    normalized = detail.casefold()
+    return (
+        "空闲超时" in detail
+        or "idle_timeout" in normalized
+        or "idle timeout" in normalized
+    )
+
+
+def _run_primary_with_early_idle_recovery(
+    session: SessionT,
+    text: str,
+    *,
+    finalization_scope: str,
+    on_event: Callable[[ACPEvent], None] | None,
+    primary_timeout: float | int,
+    primary_deadline: float,
+    idle_timeout_s: float | int | None,
+    replay_deferred_child_events: bool,
+    on_idle_recovery_start: Callable[[], None] | None,
+) -> tuple[PromptResult | None, TimeoutError | None]:
+    """Run the primary turn and retry inside the same window on early idle timeouts."""
+    current_text = text
+    current_timeout = primary_timeout
+    current_replay = replay_deferred_child_events
+    idle_recoveries = 0
+
+    while True:
+        primary_result: PromptResult | None = None
+        primary_error: TimeoutError | None = None
+        try:
+            primary_result = _send_primary_prompt(
+                session,
+                current_text,
+                on_event=on_event,
+                timeout=current_timeout,
+                idle_timeout=idle_timeout_s,
+                replay_deferred_child_events=current_replay,
+            )
+        except TimeoutError as exc:
+            primary_error = exc
+        else:
+            stop_reason = str(primary_result.stop_reason or "").strip().casefold()
+            if stop_reason != "timeout":
+                return primary_result, None
+
+        if (
+            idle_timeout_s is not None
+            and not isinstance(idle_timeout_s, bool)
+            and float(idle_timeout_s) > 0
+            and idle_recoveries < _MAX_EARLY_IDLE_RECOVERIES
+            and getattr(session, "_force_dead", False) is not True
+            and _is_idle_timeout_signal(primary_result, primary_error)
+        ):
+            remaining_primary = primary_deadline - _monotonic()
+            if remaining_primary > _MIN_PRIMARY_TIMEOUT_S:
+                idle_recoveries += 1
+                logger.warning(
+                    "ACP primary turn hit early timeout with %.1fs remaining; "
+                    "resuming in-window (recovery=%d/%d)",
+                    remaining_primary,
+                    idle_recoveries,
+                    _MAX_EARLY_IDLE_RECOVERIES,
+                )
+                _notify_optional_hook(
+                    on_idle_recovery_start,
+                    "prompt idle recovery callback failed",
+                )
+                current_text = _build_early_idle_recovery_prompt(finalization_scope)
+                current_timeout = _timeout_arg(remaining_primary, primary_timeout)
+                current_replay = True
+                continue
+
+        return primary_result, primary_error
+
+
 def run_prompt_with_finalization(
     session: SessionT,
     text: str,
@@ -231,6 +363,7 @@ def run_prompt_with_finalization(
     idle_timeout_s: float | int | None = None,
     finalization_task_text: str | None = None,
     on_finalization_start: Callable[[], None] | None = None,
+    on_idle_recovery_start: Callable[[], None] | None = None,
     replace_dead_session: Callable[[float], SessionT] | None = None,
     retire_finalization_session: Callable[[SessionT, float], None] | None = None,
     replay_deferred_child_events: bool = False,
@@ -238,27 +371,32 @@ def run_prompt_with_finalization(
     """Run a prompt while reserving a second turn for bounded safe finalization."""
     started_at = _monotonic()
     deadline = started_at + float(timeout_s)
+    finalization_scope = text if finalization_task_text is None else finalization_task_text
     split = _split_timeout(timeout_s, finalization_reserve_s)
     if split is None:
         primary_timeout = _primary_timeout_with_cleanup_reserve(timeout_s)
-        try:
-            result = _send_primary_prompt(
-                session,
-                text,
-                on_event=on_event,
-                timeout=primary_timeout,
-                idle_timeout=idle_timeout_s,
-                replay_deferred_child_events=replay_deferred_child_events,
-            )
-        except TimeoutError as exc:
+        primary_deadline = started_at + float(primary_timeout)
+        result, primary_error = _run_primary_with_early_idle_recovery(
+            session,
+            text,
+            finalization_scope=finalization_scope,
+            on_event=on_event,
+            primary_timeout=primary_timeout,
+            primary_deadline=primary_deadline,
+            idle_timeout_s=idle_timeout_s,
+            replay_deferred_child_events=replay_deferred_child_events,
+            on_idle_recovery_start=on_idle_recovery_start,
+        )
+        if primary_error is not None:
             _notify_finalization_start(on_finalization_start)
             _retire_after_timeout(
                 session,
-                error=exc,
+                error=primary_error,
                 callback=retire_finalization_session,
                 deadline=deadline,
             )
-            raise
+            raise primary_error
+        assert result is not None
         if str(result.stop_reason or "").strip().casefold() == "timeout":
             _notify_finalization_start(on_finalization_start)
             _retire_after_timeout(
@@ -270,19 +408,19 @@ def run_prompt_with_finalization(
         return result
 
     primary_timeout, reserve_timeout = split
-    primary_error: TimeoutError | None = None
-    try:
-        primary_result = _send_primary_prompt(
-            session,
-            text,
-            on_event=on_event,
-            timeout=primary_timeout,
-            idle_timeout=idle_timeout_s,
-            replay_deferred_child_events=replay_deferred_child_events,
-        )
-    except TimeoutError as exc:
-        primary_error = exc
-    else:
+    primary_deadline = started_at + float(primary_timeout)
+    primary_result, primary_error = _run_primary_with_early_idle_recovery(
+        session,
+        text,
+        finalization_scope=finalization_scope,
+        on_event=on_event,
+        primary_timeout=primary_timeout,
+        primary_deadline=primary_deadline,
+        idle_timeout_s=idle_timeout_s,
+        replay_deferred_child_events=replay_deferred_child_events,
+        on_idle_recovery_start=on_idle_recovery_start,
+    )
+    if primary_error is None and primary_result is not None:
         stop_reason = str(primary_result.stop_reason or "").strip().casefold()
         if stop_reason != "timeout":
             return primary_result
@@ -368,4 +506,4 @@ def run_prompt_with_finalization(
         return result
 
 
-__all__ = ["run_prompt_with_finalization"]
+__all__ = ["FINALIZATION_COMPLETE_MARKER", "run_prompt_with_finalization"]

@@ -443,10 +443,17 @@ class SpecEngine(BaseEngine):
         initialize: bool = False,
     ) -> None:
         """Open one session, drive the canonical loop, and commit one terminal state."""
-        total_timeout = _finite_positive_float(
-            getattr(self.settings, "spec_execution_timeout", 600),
-            600.0,
-        )
+        raw_timeout = getattr(self.settings, "spec_execution_timeout", 600)
+        if (
+            not isinstance(raw_timeout, bool)
+            and isinstance(raw_timeout, (int, float))
+            and raw_timeout == 0
+        ):
+            from ..config.settings import UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S
+
+            total_timeout = float(UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S)
+        else:
+            total_timeout = _finite_positive_float(raw_timeout, 600.0)
         sla_deadline = time.monotonic() + total_timeout
         self._sla_deadline = sla_deadline
         try:

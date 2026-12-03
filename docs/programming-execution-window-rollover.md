@@ -1,5 +1,16 @@
 # Programming Execution Window Rollover Implementation Plan
 
+> Historical note (2026-12-03): Long-horizon defaults are now active:
+> `PROGRAMMING_MAX_EXECUTION_WINDOWS=0` (unlimited rollovers up to
+> `UNLIMITED_EXECUTION_WINDOWS_BACKSTOP=360`, or explicit `1..1000`),
+> `COCO_EXECUTION_TIMEOUT` / `CLAUDE_EXECUTION_TIMEOUT=86400` (`0` maps to
+> `UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S=30d`), `PROGRAMMING_AGENT_IDLE_TIMEOUT_S=0`
+> (disabled by default; when enabled, open tool calls / live descendant
+> processes extend the idle budget and early in-window idle timeouts trigger
+> recovery before finalization), and finalization fails closed (`INCOMPLETE`)
+> unless `FINALIZATION_COMPLETE_MARKER` is emitted with zero pending plan
+> items and zero unresolved tool calls.
+
 > Historical note (2026-08-20): GhostAP no longer adds an ACP permission or
 > command-risk policy. Rollover preserves the provider's own permission model.
 

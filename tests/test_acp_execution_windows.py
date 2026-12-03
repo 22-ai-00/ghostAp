@@ -202,14 +202,53 @@ def test_invalid_execution_window_limit_is_rejected() -> None:
         run_prompt_across_execution_windows(
             _Session("provider-session-1"),
             "original task",
-            max_windows=0,
+            max_windows=-1,
             execute_window=execute,
             resume_window=lambda old, _session_id: old,
         )
     except ValueError as exc:
         assert "max_windows" in str(exc)
     else:  # pragma: no cover - the assertion above is the contract
-        raise AssertionError("max_windows=0 must fail closed")
+        raise AssertionError("negative max_windows must fail closed")
+
+
+def test_unlimited_execution_windows_roll_over_until_completion() -> None:
+    execute, calls = _queued_executor(
+        *[
+            _execution(
+                completed=False,
+                finalized=True,
+                text=f"checkpoint {index}",
+                modified_file=f"file-{index}.py",
+            )
+            for index in range(1, 6)
+        ],
+        _execution(
+            completed=True,
+            finalized=False,
+            text="all done",
+            modified_file="final.py",
+        ),
+    )
+    rollover_boundaries: list[tuple[int, int]] = []
+
+    execution = run_prompt_across_execution_windows(
+        _Session("provider-session-1"),
+        "long task",
+        max_windows=0,
+        execute_window=execute,
+        resume_window=lambda _old, session_id: _Session(session_id),
+        on_window_rollover=lambda current, total: rollover_boundaries.append(
+            (current, total)
+        ),
+    )
+
+    assert execution.assessment.outcome is PromptOutcome.COMPLETED
+    assert execution.execution_windows == 6
+    assert execution.window_limit_reached is False
+    assert len(calls) == 6
+    assert rollover_boundaries == [(2, 0), (3, 0), (4, 0), (5, 0), (6, 0)]
+    assert "第 2 个连续执行窗口（长程自动续跑模式）" in calls[1][1]
 
 
 def test_rollover_scope_uses_raw_task_not_injected_initial_prompt() -> None:

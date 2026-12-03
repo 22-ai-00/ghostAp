@@ -11,7 +11,7 @@ from .access import (
 )
 from .card import CardSessionConfig
 from .errors import ConfigurationError
-from .settings import Settings
+from .settings import UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S, Settings
 from .singleton import (
     _post_validate_warnings,
     get_settings,
@@ -24,6 +24,7 @@ __all__ = [
     "AccessFinding",
     "AccessFindingSeverity",
     "Settings",
+    "UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S",
     "get_settings",
     "_post_validate_warnings",
 ]

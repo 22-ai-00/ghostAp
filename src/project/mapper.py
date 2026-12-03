@@ -5,7 +5,7 @@ from typing import Optional
 
 
 class MessageProjectMapper:
-    def __init__(self, ttl: int = 86400, max_size: int = 10000):
+    def __init__(self, ttl: int = 30 * 86400, max_size: int = 10000):
         self._map: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self._ttl = ttl
         self._max_size = max_size
@@ -27,7 +27,19 @@ class MessageProjectMapper:
                 del self._map[message_id]
                 return None
 
+            self._map.move_to_end(message_id)
             return project_id
+
+    def touch(self, message_id: str) -> bool:
+        if not message_id:
+            return False
+        with self._lock:
+            if message_id not in self._map:
+                return False
+            project_id, _ = self._map[message_id]
+            self._map[message_id] = (project_id, time.time())
+            self._map.move_to_end(message_id)
+            return True
 
     def _cleanup(self):
         current_time = time.time()
@@ -62,7 +74,7 @@ class MessageLinker:
     - 纯内存 + TTL 清理：服务重启后会丢失（符合当前项目的内存态设计）。
     """
 
-    def __init__(self, ttl: int = 86400, max_size: int = 20000):
+    def __init__(self, ttl: int = 30 * 86400, max_size: int = 20000):
         self._ttl = ttl
         self._max_size = max_size
         self._lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
@@ -288,6 +300,24 @@ class MessageLinker:
             if request_id and request_id in self._request_to_origin:
                 return self._request_to_origin.get(request_id)
             return None
+
+    def touch(self, message_id: str) -> bool:
+        if not message_id:
+            return False
+        with self._lock:
+            origin = (
+                self._reply_to_origin.get(message_id)
+                or self._run_to_origin.get(message_id)
+                or self._request_to_origin.get(message_id)
+                or message_id
+            )
+            item = self._origins.get(origin)
+            if item is None:
+                return False
+            rec, _ = item
+            self._origins[origin] = (rec, time.time())
+            self._origins.move_to_end(origin)
+            return True
 
     def query(self, key: str) -> Optional[dict]:
         """按 origin/reply/run_id/request_id 任意一种 key 查询关联信息。"""

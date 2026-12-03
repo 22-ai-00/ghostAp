@@ -10,6 +10,7 @@ from typing import Protocol, TypeVar
 
 from .collaboration import merge_tool_call_sequence
 from .finalization import (
+    FINALIZATION_COMPLETE_MARKER,
     _primary_timeout_with_cleanup_reserve,
     run_prompt_with_finalization,
 )
@@ -130,6 +131,21 @@ def _build_child_reconciliation_prompt(
     )
 
 
+def _consume_finalization_completion_marker(
+    result: PromptResult,
+) -> tuple[PromptResult, bool]:
+    """Strip explicit finalization completion marker and report whether it was present."""
+    marker = FINALIZATION_COMPLETE_MARKER
+    found = False
+    updates: dict[str, object] = {}
+    for field in ("text", "terminal_text", "swarm_final_text"):
+        raw = getattr(result, field, None)
+        if isinstance(raw, str) and marker in raw:
+            found = True
+            updates[field] = raw.replace(marker, "").rstrip()
+    if not found:
+        return result, False
+    return replace(result, **updates), True
 def _notify_continuation_start(callback: Callable[[], None] | None) -> None:
     """Close the current stream turn without claiming another send occurred."""
     if callback is None:
@@ -456,6 +472,11 @@ def run_prompt_with_continuation(
             if on_finalization_start is not None:
                 on_finalization_start()
 
+        idle_recovery_hook = (
+            (lambda: _notify_continuation_start(on_continuation_start))
+            if on_continuation_start is not None
+            else None
+        )
         turn_started_at = time.time()
         result = run_prompt_with_finalization(
             session,
@@ -466,6 +487,7 @@ def run_prompt_with_continuation(
             idle_timeout_s=idle_timeout_s,
             finalization_task_text=finalization_scope,
             on_finalization_start=mark_finalization_start,
+            on_idle_recovery_start=idle_recovery_hook,
             replace_dead_session=replace_dead_session,
             retire_finalization_session=retire_finalization_session,
             replay_deferred_child_events=replay_deferred_child_events,
@@ -731,6 +753,17 @@ def run_prompt_with_continuation(
             result,
             classify_prompt_result(result),
         )
+    if ever_entered_finalization:
+        result, finalized_complete = _consume_finalization_completion_marker(result)
+        if assessment.outcome is PromptOutcome.COMPLETED and not finalized_complete:
+            assessment = replace(
+                assessment,
+                outcome=PromptOutcome.INCOMPLETE,
+                detail=(
+                    "当前执行窗口时间预算已耗尽；已完成阶段性安全收尾，"
+                    "待续开新窗口继续完成剩余任务"
+                ),
+            )
     return PromptContinuationResult(
         result=result,
         assessment=assessment,

@@ -32,7 +32,13 @@ from .diagnostics import (
 from .diagnostics import (
     format_startup_diagnostics_summary as format_startup_diagnostics,
 )
-from .models import ACPAvailableCommand, ACPEvent, ACPUsageInfo, PromptResult
+from .models import (
+    ACPAvailableCommand,
+    ACPEvent,
+    ACPEventType,
+    ACPUsageInfo,
+    PromptResult,
+)
 from .prompt_generation import PromptGenerationTracker
 from .session import ACPResumeRejected, ACPSession, ACPStartupError
 from .startup_utils import initial_startup_diagnostics
@@ -1284,24 +1290,39 @@ class SyncACPSession(PromptGenerationTracker):
         self.message_count += 1
         self.last_query = text
 
-        # Activity tracker — updated by _activity_on_event wrapper
+        # Activity tracker — updated by _track_on_event wrapper
         last_activity_ts = [time.time()]
+        open_tool_ids: set[str] = set()
+        tool_state_lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
+        use_adaptive = effective_idle_timeout > 0
 
-        def _activity_on_event(ev: ACPEvent) -> None:
+        def _track_on_event(ev: ACPEvent) -> None:
+            ev_type = getattr(ev, "event_type", None)
+            if ev_type is ACPEventType.TOOL_CALL_START:
+                tc_id = str(getattr(getattr(ev, "tool_call", None), "id", "") or "").strip()
+                if tc_id:
+                    with tool_state_lock:
+                        open_tool_ids.add(tc_id)
+            elif ev_type is ACPEventType.TOOL_CALL_DONE:
+                tc_id = str(getattr(getattr(ev, "tool_call", None), "id", "") or "").strip()
+                if tc_id:
+                    with tool_state_lock:
+                        open_tool_ids.discard(tc_id)
             counts_as_activity = True
-            if activity_predicate is not None:
+            if use_adaptive and activity_predicate is not None:
                 try:
                     counts_as_activity = bool(activity_predicate(ev))
                 except Exception:
                     counts_as_activity = False
                     logger.warning("ACP activity predicate failed closed", exc_info=True)
             if counts_as_activity:
-                last_activity_ts[0] = time.time()
+                now_ts = time.time()
+                last_activity_ts[0] = now_ts
+                self.last_active = now_ts
             if on_event:
                 on_event(ev)
 
-        use_adaptive = effective_idle_timeout > 0
-        event_cb = _activity_on_event if use_adaptive else on_event
+        event_cb = _track_on_event if (use_adaptive or on_event is not None) else None
 
         future = asyncio.run_coroutine_threadsafe(
             self._acp_session.prompt(
@@ -1356,7 +1377,15 @@ class SyncACPSession(PromptGenerationTracker):
                             else effective_idle_timeout
                         )
                     else:
-                        idle_limit = effective_idle_timeout
+                        with tool_state_lock:
+                            has_open_tools = bool(open_tool_ids)
+                        if has_open_tools and effective_idle_timeout >= 60.0:
+                            idle_limit = max(
+                                effective_idle_timeout,
+                                min(float(effective_timeout), 3600.0),
+                            )
+                        else:
+                            idle_limit = effective_idle_timeout
                     if idle_elapsed >= idle_limit:
                         raise TimeoutError(
                             f"ACP prompt 空闲超时 ({idle_elapsed:.0f}s 无活动, "
@@ -1437,6 +1466,7 @@ class SyncACPSession(PromptGenerationTracker):
                     )
             raise
         finally:
+            self.last_active = time.time()
             # Retain an undrained future so close() can make one more cancellation
             # attempt while evicting the force-dead session.
             if future.done() or not getattr(self, "_force_dead", False):

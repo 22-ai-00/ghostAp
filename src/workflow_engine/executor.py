@@ -126,6 +126,33 @@ def _settings_int(field: str, fallback: int) -> int:
         return fallback
 
 
+def _resolve_workflow_idle_timeout_s() -> int:
+    """Resolve adaptive idle timeout; unlimited call timeout disables unconfigured idle kill."""
+    idle_timeout_s = _settings_int(
+        "workflow_agent_idle_timeout_s",
+        AGENT_IDLE_TIMEOUT_S,
+    )
+    if idle_timeout_s <= 0:
+        return 0
+    call_timeout_s = _settings_int(
+        "workflow_agent_call_timeout_s",
+        AGENT_CALL_TIMEOUT_S,
+    )
+    if call_timeout_s <= 0:
+        try:
+            from src.config import get_settings
+
+            explicit_fields = getattr(get_settings(), "model_fields_set", set())
+            if (
+                isinstance(explicit_fields, (set, frozenset))
+                and "workflow_agent_idle_timeout_s" not in explicit_fields
+            ):
+                return 0
+        except Exception:  # pragma: no cover - configuration must not break a run
+            pass
+    return idle_timeout_s
+
+
 def _exception_chain_has(exc: BaseException, class_name: str) -> bool:
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -292,10 +319,7 @@ class AgentExecutor:
                 )
 
         prompt = self._build_prompt(params)
-        idle_timeout_s = _settings_int(
-            "workflow_agent_idle_timeout_s",
-            AGENT_IDLE_TIMEOUT_S,
-        )
+        idle_timeout_s = _resolve_workflow_idle_timeout_s()
         run_image_uploader = self._run_image_uploader()
 
         for attempt in range(MAX_RETRIES + 1):

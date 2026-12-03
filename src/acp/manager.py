@@ -1,6 +1,7 @@
 """Per-chat/project/thread ACP session lifecycle."""
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import logging
 import sys
@@ -284,6 +285,8 @@ class ACPSessionManager:
                         # Always check sessions that have been force-marked dead
                         # (e.g. after terminal-state errors); skip idle threshold.
                         force_dead = getattr(session, "_force_dead", False)
+                        if not force_dead and self._is_session_busy(session):
+                            continue
                         if not force_dead and idle <= self._idle_healthcheck_s:
                             continue
                         alive = session.is_server_running()
@@ -307,6 +310,29 @@ class ACPSessionManager:
                         return
             except Exception:
                 logger.debug("[ACP:%s] Keepalive loop iteration error", self._agent_type.upper(), exc_info=True)
+
+    @staticmethod
+    def _is_session_busy(session: object) -> bool:
+        """Return True while *session* has an in-flight prompt or live CLI process."""
+        with contextlib.suppress(Exception):
+            gen_fn = getattr(session, "active_prompt_generation", None)
+            if callable(gen_fn) and type(gen_fn()) is int:
+                return True
+        with contextlib.suppress(Exception):
+            fut = getattr(session, "_active_prompt_future", None)
+            if isinstance(fut, concurrent.futures.Future) and not fut.done():
+                return True
+        with contextlib.suppress(Exception):
+            proc = getattr(session, "_proc", None)
+            if (
+                proc is not None
+                and type(getattr(proc, "pid", None)) is int
+                and callable(getattr(proc, "poll", None))
+                and proc.poll() is None
+            ):
+                return True
+        return False
+
     @staticmethod
     def _session_key(chat_id: str, project_id: Optional[str] = None, thread_id: Optional[str] = None) -> str:
         """Compute the opaque ``session_key`` used as the internal dict key.
@@ -499,8 +525,13 @@ class ACPSessionManager:
                 current = self._sessions.get(key)
             existing = current if current is not existing else None
         if existing:
+            busy = self._is_session_busy(existing)
             # Timeout check (reuse get_session semantics)
-            if time.time() - existing.last_active > self._session_timeout:
+            if (
+                not busy
+                and self._session_timeout > 0
+                and time.time() - existing.last_active > self._session_timeout
+            ):
                 logger.info("[ACP:%s] Session timeout before ensure: key=%s", self._agent_type.upper(), key[-16:])
                 _safe_end_session(lambda _: True)
                 existing = None
@@ -526,7 +557,7 @@ class ACPSessionManager:
                 )
                 _safe_end_session(lambda _: True)
                 existing = None
-        if existing:
+        if existing and not self._is_session_busy(existing):
             idle = time.time() - existing.last_active
             # Quick process-alive check first (no RPC); full health only after prolonged idle
             if not existing.is_server_running():
@@ -750,7 +781,12 @@ class ACPSessionManager:
                 return current if current is not session else None
             now = time.time()
             idle = now - session.last_active
-            if idle > self._session_timeout:
+            busy = self._is_session_busy(session)
+            if (
+                not busy
+                and self._session_timeout > 0
+                and idle > self._session_timeout
+            ):
                 logger.info("[ACP:%s] Session timeout: key=%s", self._agent_type.upper(), key[-16:])
                 # Use _end_session_unlocked under lock to avoid race window
                 with self._acquire_lock():
@@ -762,7 +798,7 @@ class ACPSessionManager:
                 return current
             # Only do expensive RPC health check after prolonged idle (>30s).
             # Recently active sessions are protected by the send_prompt watchdog.
-            if idle > 30.0:
+            if not busy and idle > 30.0:
                 if not session.is_server_running():
                     logger.warning(
                         "[ACP:%s] Session server dead: key=%s session=%s",

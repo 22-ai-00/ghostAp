@@ -25,6 +25,8 @@ from ..acp.models import (
     ACPEvent,
     ACPEventType,
     ACPUsageInfo,
+    PlanEntryInfo,
+    PlanInfo,
     PromptResult,
     TerminalOutputProvenance,
     ToolCallInfo,
@@ -155,6 +157,76 @@ def _truncate_text(text: str, limit: int = 80) -> str:
     if len(compact) <= limit:
         return compact
     return compact[: max(0, limit - 1)].rstrip() + "…"
+
+
+_AGY_PLAN_STATUS_MAP = {
+    "done": "completed",
+    "completed": "completed",
+    "skipped": "completed",
+    "in_progress": "in_progress",
+    "running": "in_progress",
+    "pending": "pending",
+    "failed": "failed",
+}
+
+
+def _parse_agy_update_steps_plan(
+    info: Mapping[str, Any],
+    event: Mapping[str, Any] | None = None,
+) -> Optional[PlanInfo]:
+    """Extract structured ``PlanInfo`` from an AGY ``update_steps`` tool event."""
+    candidates: list[object] = []
+    for source in (info, event):
+        if not isinstance(source, Mapping):
+            continue
+        if "steps" in source:
+            candidates.append(source.get("steps"))
+        for key in ("args", "parameters", "input", "arguments"):
+            if key in source and source.get(key) is not None:
+                candidates.append(source.get(key))
+
+    raw_steps: object = None
+    for candidate in candidates:
+        parsed = candidate
+        if isinstance(parsed, str):
+            stripped = parsed.strip()
+            if not stripped:
+                continue
+            try:
+                parsed = json.loads(stripped)
+            except (json.JSONDecodeError, TypeError):
+                continue
+        if isinstance(parsed, Mapping):
+            inner = parsed.get("steps")
+            if isinstance(inner, str):
+                try:
+                    inner = json.loads(inner)
+                except (json.JSONDecodeError, TypeError):
+                    inner = None
+            parsed = inner
+        if isinstance(parsed, Sequence) and not isinstance(parsed, (str, bytes, bytearray)):
+            raw_steps = parsed
+            break
+
+    if not isinstance(raw_steps, Sequence) or isinstance(raw_steps, (str, bytes, bytearray)):
+        return None
+
+    entries: list[PlanEntryInfo] = []
+    for item in raw_steps:
+        if not isinstance(item, Mapping):
+            continue
+        title = str(item.get("title") or item.get("content") or "").strip()
+        raw_status = str(item.get("status") or "").strip().lower()
+        if not title and not raw_status:
+            continue
+        mapped_status = _AGY_PLAN_STATUS_MAP.get(raw_status, "pending")
+        entries.append(
+            PlanEntryInfo(
+                content=title or "(未命名步骤)",
+                status=mapped_status,
+            )
+        )
+    return PlanInfo(entries=entries) if entries else None
 
 
 def _format_agy_command_result(
@@ -461,6 +533,7 @@ class SyncAGYCLISession(_BaseCLISession):
         self._turn_result_response: str = ""
         self._turn_result_error: str = ""
         self._turn_command_result_rendered: bool = False
+        self._turn_plan: Optional[PlanInfo] = None
         self._started_tool_steps: set[int] = set()
         self._streamed_response_steps: set[int] = set()
 
@@ -507,6 +580,7 @@ class SyncAGYCLISession(_BaseCLISession):
         self._turn_result_response = ""
         self._turn_result_error = ""
         self._turn_command_result_rendered = False
+        self._turn_plan = None
         self._started_tool_steps.clear()
         self._streamed_response_steps.clear()
 
@@ -623,13 +697,16 @@ class SyncAGYCLISession(_BaseCLISession):
 
         self._reset_turn_tracking()
         try:
-            return super()._send_prompt_once(
+            result = super()._send_prompt_once(
                 text,
                 on_event=on_event,
                 timeout=timeout,
                 idle_timeout=idle_timeout,
                 activity_predicate=activity_predicate,
             )
+            if result.plan is None and self._turn_plan is not None:
+                result = replace(result, plan=self._turn_plan)
+            return result
         finally:
             self._reset_turn_tracking()
 
@@ -808,6 +885,11 @@ class SyncAGYCLISession(_BaseCLISession):
                 or info.get("title")
                 or "tool"
             ).strip()
+            if tool_name == "update_steps":
+                plan_info = _parse_agy_update_steps_plan(info, event)
+                if plan_info is not None and plan_info != self._turn_plan:
+                    self._turn_plan = plan_info
+                    emit(ACPEvent(event_type=ACPEventType.PLAN_UPDATE, plan=plan_info))
             raw_content = (
                 info.get("result")
                 or info.get("output")
@@ -945,6 +1027,7 @@ class SyncAGYCLISession(_BaseCLISession):
         del state
         result_status = self._turn_result_status
         result_error = self._turn_result_error
+        turn_plan = self._turn_plan
         main_final_segment, result_response = self._consume_turn_terminal_tracking()
         output = out or result_response
 
@@ -953,6 +1036,7 @@ class SyncAGYCLISession(_BaseCLISession):
             return PromptResult(
                 stop_reason="cancelled",
                 text=output,
+                plan=turn_plan,
                 usage=self._last_usage,
                 terminal_text=main_final_segment,
                 terminal_text_provenance=(
@@ -996,6 +1080,7 @@ class SyncAGYCLISession(_BaseCLISession):
             return PromptResult(
                 stop_reason="failed",
                 text=output,
+                plan=turn_plan,
                 usage=self._last_usage,
                 terminal_text=terminal_text,
                 terminal_text_provenance=provenance,
@@ -1011,6 +1096,7 @@ class SyncAGYCLISession(_BaseCLISession):
         return PromptResult(
             stop_reason="end_turn",
             text=output,
+            plan=turn_plan,
             usage=self._last_usage,
             terminal_text=main_final_segment,
             terminal_text_provenance=provenance,

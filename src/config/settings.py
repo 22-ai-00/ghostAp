@@ -17,6 +17,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .card import CardSessionConfig
 
+UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S: int = 30 * 24 * 3600
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -42,11 +44,11 @@ class Settings(BaseSettings):
     ] = "legacy_allow_all"
     admin_bootstrap_scope: Literal["any_chat", "p2p_only"] = "p2p_only"
 
-    coco_execution_timeout: int = Field(default=7200, gt=0)
-    coco_session_timeout: int = 86400
+    coco_execution_timeout: int = Field(default=86400, ge=0)
+    coco_session_timeout: int = Field(default=30 * 86400, ge=0)
 
-    claude_execution_timeout: int = Field(default=7200, gt=0)
-    claude_session_timeout: int = 86400
+    claude_execution_timeout: int = Field(default=86400, ge=0)
+    claude_session_timeout: int = Field(default=30 * 86400, ge=0)
     programming_finalization_reserve_s: int = Field(
         default=600,
         ge=0,
@@ -57,22 +59,21 @@ class Settings(BaseSettings):
         ),
     )
     programming_max_execution_windows: int = Field(
-        default=4,
-        ge=1,
-        le=24,
+        default=0,
+        ge=0,
+        le=1000,
         description=(
             "Maximum bounded ACP execution windows for one ordinary "
-            "programming task. Timeout-finalized incomplete work resumes on "
-            "a fresh transport between windows."
+            "programming task; 0 means unlimited automatic rollover across "
+            "windows until completion or explicit stop."
         ),
     )
     programming_agent_idle_timeout_s: int = Field(
-        default=420,
+        default=0,
         ge=0,
         description=(
-            "Activity-based idle timeout for ordinary programming ACP turns. "
-            "ACP text, thought, plan, and tool events refresh the timer while "
-            "the execution timeout remains the hard cap. Set 0 to disable."
+            "Activity-based idle timeout for ordinary programming ACP turns; "
+            "0 disables idle kills (recommended for long-horizon tasks)."
         ),
     )
     feishu_cot_enabled: bool = Field(
@@ -198,7 +199,7 @@ class Settings(BaseSettings):
         description="Per agent() call timeout inside a workflow (seconds). Set 0 to disable the per-agent deadline (unlimited) — a single agent() call then runs until it finishes or the user stops the workflow. The MAX_TOTAL_AGENTS fuse and (if set) the total-workflow deadline still apply. When >0 this value is the authoritative floor: it overrides any smaller per-call timeout baked into the generated script so long-running coding tasks are not killed prematurely.",
     )
     workflow_agent_idle_timeout_s: int = Field(
-        default=120,
+        default=1800,
         ge=0,
         description="Adaptive idle timeout for agent() calls (seconds). When >0, the per-agent timeout becomes activity-based: as long as ACP events (tool calls, text output) keep arriving, the agent stays alive. Only after this many seconds of complete silence is the agent killed. The hard cap (workflow_agent_call_timeout_s) still applies as an absolute maximum. Set 0 to disable adaptive timeout and use fixed timeout only.",
     )
@@ -219,7 +220,7 @@ class Settings(BaseSettings):
     # Hard upper bound for long-range spec cycles (configurable via env).
     # Engine will clamp spec_max_cycles to this limit.
     spec_max_cycles_limit: int = 5000
-    spec_execution_timeout: int = 7200
+    spec_execution_timeout: int = Field(default=7200, ge=0)
     spec_convergence_window: int = 2
     spec_min_cycles: int = 2
     spec_review_enabled: bool = True
@@ -385,7 +386,7 @@ class Settings(BaseSettings):
         ),
     )
     restart_gate_timeout: float = Field(
-        default=7200.0,
+        default=86400.0,
         gt=0,
         allow_inf_nan=False,
         validation_alias=AliasChoices(

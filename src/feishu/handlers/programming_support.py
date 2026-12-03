@@ -161,6 +161,22 @@ def _was_already_streamed_on_main(
     )
 
 
+def _configured_execution_timeout(
+    settings: object,
+    *,
+    is_coco: bool,
+) -> int | float:
+    attr = "coco_execution_timeout" if is_coco else "claude_execution_timeout"
+    raw = getattr(settings, attr, 86400)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 86400
+    if raw <= 0:
+        from ...config.settings import UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S
+
+        return UNLIMITED_EXECUTION_TIMEOUT_BACKSTOP_S
+    return raw
+
+
 def _configured_finalization_reserve(settings: object) -> int:
     raw = getattr(settings, "programming_finalization_reserve_s", 0)
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -169,10 +185,9 @@ def _configured_finalization_reserve(settings: object) -> int:
 
 
 def _configured_execution_windows(settings: object) -> int:
-    raw = getattr(settings, "programming_max_execution_windows", 1)
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        return 1
-    return min(24, max(1, raw))
+    from ...acp.execution_windows import resolve_configured_execution_windows
+
+    return resolve_configured_execution_windows(settings)
 
 
 def _configured_programming_idle_timeout(

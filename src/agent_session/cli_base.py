@@ -12,9 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..acp.models import ACPEvent, PromptResult
+from ..acp.models import ACPEvent, ACPEventType, PromptResult
 from ..acp.prompt_generation import PromptGenerationTracker
 from ..utils.errors import get_error_detail
+from .process_cleanup import has_live_descendant_processes
 from .protocol import _PromptRetryMixin
 
 
@@ -231,6 +232,7 @@ class _BaseCLISession(_PromptRetryMixin, PromptGenerationTracker):
             self._mark_resumed_after_error()
             return PromptResult(stop_reason="error", text=f"❌ {self._display_name} 执行异常: {get_error_detail(e)}")
         finally:
+            self.last_active = time.time()
             if on_event is not None:
                 try:
                     getattr(
@@ -291,8 +293,21 @@ class _BaseCLISession(_PromptRetryMixin, PromptGenerationTracker):
                 float(idle_timeout) if idle_timeout is not None and float(idle_timeout) > 0 else 0.0
             )
             last_activity_at = [started_at]
+            open_tool_ids: set[str] = set()
+            tool_state_lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
 
             def _emit(event: ACPEvent) -> None:
+                ev_type = getattr(event, "event_type", None)
+                if ev_type is ACPEventType.TOOL_CALL_START:
+                    tc_id = str(getattr(getattr(event, "tool_call", None), "id", "") or "").strip()
+                    if tc_id:
+                        with tool_state_lock:
+                            open_tool_ids.add(tc_id)
+                elif ev_type is ACPEventType.TOOL_CALL_DONE:
+                    tc_id = str(getattr(getattr(event, "tool_call", None), "id", "") or "").strip()
+                    if tc_id:
+                        with tool_state_lock:
+                            open_tool_ids.discard(tc_id)
                 if on_event is None:
                     return
                 counts_as_activity = True
@@ -308,6 +323,7 @@ class _BaseCLISession(_PromptRetryMixin, PromptGenerationTracker):
                         )
                 if counts_as_activity:
                     last_activity_at[0] = time.monotonic()
+                    self.last_active = time.time()
                 on_event(event)
 
             assert self._proc.stdout is not None
@@ -355,15 +371,34 @@ class _BaseCLISession(_PromptRetryMixin, PromptGenerationTracker):
                         terminated_reason.append("timeout")
                         _ensure_process_stopped()
                         return
-                    if effective_idle_timeout > 0 and now - last_activity_at[0] >= effective_idle_timeout:
-                        terminated_reason.append("idle_timeout")
-                        _ensure_process_stopped()
-                        return
                     wait_timeout = 0.1
+                    if effective_idle_timeout > 0:
+                        elapsed_idle = now - last_activity_at[0]
+                        idle_limit = effective_idle_timeout
+                        extended = False
+                        if elapsed_idle >= effective_idle_timeout and effective_idle_timeout >= 60.0:
+                            with tool_state_lock:
+                                has_open_tools = bool(open_tool_ids)
+                            if has_open_tools or (
+                                not getattr(self, "_is_agy_cli_session", False)
+                                and has_live_descendant_processes(
+                                    getattr(proc_ref, "pid", 0),
+                                    process_group_id=proc_group_id,
+                                )
+                            ):
+                                cap = min(float(timeout), 3600.0) if timeout else 3600.0
+                                idle_limit = max(effective_idle_timeout, cap)
+                                extended = True
+                        if elapsed_idle >= idle_limit:
+                            terminated_reason.append("idle_timeout")
+                            _ensure_process_stopped()
+                            return
+                        if extended:
+                            wait_timeout = min(1.0, max(0.05, idle_limit - elapsed_idle))
+                        else:
+                            wait_timeout = min(wait_timeout, max(0.0, idle_limit - elapsed_idle))
                     if deadline is not None:
                         wait_timeout = min(wait_timeout, max(0.0, deadline - now))
-                    if effective_idle_timeout > 0:
-                        wait_timeout = min(wait_timeout, max(0.0, effective_idle_timeout - (now - last_activity_at[0])))
                     self._cancel_event.wait(timeout=wait_timeout)
 
             threading.Thread(target=_watchdog, daemon=True).start()

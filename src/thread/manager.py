@@ -10,7 +10,7 @@ from .models import ThreadContext
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_TTL = 86400 * 7
+_DEFAULT_TTL = 86400 * 30
 _CLEANUP_INTERVAL = 3600
 
 
@@ -92,6 +92,16 @@ class ThreadContextManager:
             if ctx:
                 ctx.touch()
         return ctx
+
+    def touch(self, thread_root_id: str) -> bool:
+        if not thread_root_id:
+            return False
+        with self._lock:
+            ctx = self._contexts.get(self._aliases.get(thread_root_id, thread_root_id))
+            if ctx is None:
+                return False
+            ctx.touch()
+            return True
 
     def bind_engine(
         self,
