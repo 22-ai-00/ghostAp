@@ -83,6 +83,7 @@ UI_TEXT = {
     "system_mode_grok": "🌌 Grok 编程模式",
     "system_mode_dsh": "🧭 DSH 编程模式",
     "system_mode_agy": "🪐 AGY 编程模式",
+    "system_mode_freehand": "🎨 Freehand 编程模式",
     # Mode name labels (without emoji prefix, used in card title building)
     # Quick action button labels (used in shared.py build_quick_actions)
     "qa_btn_confirm": "✅ 确认",
@@ -115,6 +116,7 @@ UI_TEXT = {
     "system_acp_tool_desc_grok": "xAI Grok Build",
     "system_acp_tool_desc_dsh": "DeepSeek Harness",
     "system_acp_tool_desc_agy": "Google Antigravity",
+    "system_acp_tool_desc_freehand": "Freehand Agent Harness",
     "system_arg_error": "参数错误",
     "system_internal_error": "系统错误",
     "system_slash_parse_missing": "命令解析结果缺失（系统侧），请重新发送该命令重试",
@@ -258,7 +260,7 @@ UI_TEXT = {
     "system_help_status_header": "**当前状态** · {mode} · 项目: {project}\n<font color='grey'>{cwd}</font>",
     "system_help_section_modes": "🔄 编程模式切换与工具命令",
     "system_help_section_modes_body": (
-        "`/coco` · `/claude` · `/aiden` · `/codex` · `/gemini` · `/traex` · `/grok` · `/dsh` · `/agy` · 进入对应编程模式\n"
+        "`/coco` · `/claude` · `/aiden` · `/codex` · `/gemini` · `/traex` · `/grok` · `/dsh` · `/agy` · `/freehand` · 进入对应编程模式\n"
         "`/<工具> <需求>` · 单句直达对应工具执行任务（如 `/agy /swarm 修复测试`）\n"
         "`/cmds [工具]` · 查看工具原生 `/` 命令与 Skills（如 `/swarm`、`/review`、`/compact`）\n"
         "`/usage [工具]` · `/settings [工具]` · 查看配额用量与工具/模型设置驾驶舱\n"
@@ -266,7 +268,7 @@ UI_TEXT = {
         "`/model [模型|list|default]` · `/effort [档位]` · `/acp [工具]` · 查看或热切换工具与模型/Effort\n"
         "`/stop` · 立即停止当前任务（保持模式）  ·  `/clear` · 清空上下文（保留工具与模型）\n"
         "`/sh <命令>` · 直接执行 Shell  ·  `/ask <工具> <问题>` · 零副作用旁路咨询\n"
-        "`/info` · `/coco_info` · `/claude_info` · `/aiden_info` · `/codex_info` · `/gemini_info` · `/traex_info` · `/grok_info` · `/dsh_info` · `/agy_info` · 会话详情\n"
+        "`/info` · `/coco_info` · `/claude_info` · `/aiden_info` · `/codex_info` · `/gemini_info` · `/traex_info` · `/grok_info` · `/dsh_info` · `/agy_info` · `/freehand_info` · 会话详情\n"
         "`/exit` · 退出当前编程模式回到 Smart"
     ),
     "system_help_section_deep": "💭 Deep Engine · 复杂任务一次交付",

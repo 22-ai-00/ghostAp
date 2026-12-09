@@ -35,7 +35,7 @@ _cached_selectable_at: float = 0.0
 _cached_capabilities: dict[str, tuple[float, int, dict[str, "ToolCapability"]]] = {}
 
 EFFORT_CAPABLE_TOOLS: frozenset[str] = frozenset(
-    {"codex", "codex_w", "claude", "claude_w", "agy", "agy_b", "traex", "dsh"}
+    {"codex", "codex_w", "claude", "claude_w", "agy", "agy_b", "traex", "dsh", "freehand"}
 )
 MODEL_ONLY_TOOLS: frozenset[str] = frozenset({"coco", "aiden", "gemini", "grok"})
 _CLI_PSEUDO_MODEL_TOOLS: frozenset[str] = frozenset({"claude", "claude_w", "codex_w"})
@@ -140,6 +140,7 @@ _FALLBACK_DESCRIPTIONS: dict[str, str] = {
     "dsh": "DeepSeek Harness 原生 ACP 编程",
     "agy": "Google Antigravity 原生 ACP 编程",
     "agy_b": "Google Antigravity 原生 ACP 编程 (AGY-B)",
+    "freehand": "Freehand 原生 ACP 编程",
 }
 
 
@@ -539,6 +540,11 @@ def validate_agent_binding_spec(
         decode_dsh_reasoning_value,
         split_dsh_model_selection,
     )
+    from ..acp.freehand_selection import (
+        FREEHAND_DEFAULT_EFFORT_TOKEN,
+        FREEHAND_REASONING_EFFORTS,
+        split_freehand_model_selection,
+    )
     from ..acp.model_selection import (
         CODEX_DEFAULT_EFFORT_TOKEN,
         CODEX_REASONING_EFFORTS,
@@ -572,6 +578,9 @@ def validate_agent_binding_spec(
     elif tool in {"codex", "codex_w"}:
         if raw_model is not None:
             base_model, emb_effort = split_codex_model_selection(raw_model)
+    elif tool == "freehand":
+        if raw_model is not None:
+            base_model, emb_effort = split_freehand_model_selection(raw_model)
     elif tool == "traex":
         if raw_model is not None:
             parts = [part for part in raw_model.split("/") if part]
@@ -829,6 +838,14 @@ def validate_agent_binding_spec(
                     f"工具 traex 不支持的 effort: {effective_effort}"
                     f"（可选: {', '.join(sorted(allowed))}）",
                 )
+        elif tool == "freehand":
+            allowed = set(FREEHAND_REASONING_EFFORTS) | {FREEHAND_DEFAULT_EFFORT_TOKEN}
+            if effective_effort not in allowed:
+                return (
+                    False,
+                    f"工具 freehand 不支持的 effort: {effective_effort}"
+                    f"（可选: {', '.join(FREEHAND_REASONING_EFFORTS)}）",
+                )
         elif tool == "dsh":
             model_efforts = cap.efforts_by_model.get(base_model or "") if base_model else None
             if model_efforts:
@@ -872,7 +889,7 @@ def _discover_tools(*, require_available: bool = False) -> dict[str, str]:
     except Exception as e:
         logger.debug("ACP tool discovery failed, using fallback: %s", repr(e))
         if not require_available:
-            for name in ("traex", "claude", "codex", "grok", "dsh", "agy", "aiden", "gemini", "coco"):
+            for name in ("traex", "claude", "codex", "grok", "dsh", "agy", "freehand", "aiden", "gemini", "coco"):
                 if name not in result:
                     result[name] = _FALLBACK_DESCRIPTIONS.get(name, name)
 

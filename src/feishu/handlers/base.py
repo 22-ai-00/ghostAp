@@ -841,6 +841,7 @@ class BaseHandler:
             InteractionMode.DSH: ContextSourceMode.DSH,
             InteractionMode.AGY: ContextSourceMode.AGY,
             InteractionMode.AGY_B: ContextSourceMode.AGY_B,
+            InteractionMode.FREEHAND: ContextSourceMode.FREEHAND,
         }
         return mapping.get(mode, ContextSourceMode.SMART)
 

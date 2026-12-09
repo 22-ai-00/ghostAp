@@ -1494,3 +1494,8 @@ class AGYModeHandler(ProgrammingModeHandler):
 @_bind_programming_backend(InteractionMode.AGY_B)
 class AGYBModeHandler(AGYModeHandler):
     pass
+
+
+@_bind_programming_backend(InteractionMode.FREEHAND)
+class FreehandModeHandler(ProgrammingModeHandler):
+    pass

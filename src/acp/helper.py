@@ -893,6 +893,12 @@ async def discover_agy_model_options(
 async def _probe_acp_models(
     tool_name: str, cwd: str | None, current_model: str | None = None
 ) -> list[ACPModelOption]:
+    if tool_name == "freehand":
+        import asyncio
+
+        from .freehand_selection import discover_freehand_model_options
+
+        return await asyncio.to_thread(discover_freehand_model_options)
     request_error_cls = getattr(sys.modules[__name__], "RequestError")
     try:
         return await _probe_acp_models_once(tool_name, cwd)

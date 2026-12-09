@@ -364,7 +364,7 @@ def _attach_runtime_settings_methods_if_missing(project: ProjectContext) -> None
 
 def test_product_catalog_panel_invariance_and_usage_settings_aliases() -> None:
     discoverable = {a.command for a in get_slash_discoverable_actions()}
-    assert len(discoverable) == 23
+    assert len(discoverable) == 24
     assert "/usage" not in discoverable
     assert "/settings" not in discoverable
     assert {"/usage", "/settings"} <= HIDDEN_SLASH_COMMANDS

@@ -29,6 +29,7 @@ class InteractionMode(Enum):
     DSH = "dsh"
     AGY = "agy"
     AGY_B = "agy_b"
+    FREEHAND = "freehand"
     SHELL = "shell"
 
 
@@ -300,6 +301,23 @@ ALL_BACKEND_SPECS: tuple[BackendSpec, ...] = (
         legacy_exit_mode="shared_exit_alias",
         nl_enter_keywords=(),
         supports_info_command=False,
+    ),
+    BackendSpec(
+        mode_key="freehand",
+        interaction_mode=InteractionMode.FREEHAND,
+        cli_name="freehand",
+        display_name="Freehand",
+        emoji="🎨",
+        mode_emoji="🎨",
+        template_color="carmine",
+        visible_in_tools_list=True,
+        transport="acp",
+        uses_claude_cli=False,
+        session_timeout_attr="coco_session_timeout",
+        is_coco=False,
+        legacy_exit_mode="none",
+        nl_enter_keywords=("进入freehand模式", "freehand模式", "进入freehand", "使用freehand"),
+        supports_info_command=True,
     ),
 )
 

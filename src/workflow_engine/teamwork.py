@@ -56,11 +56,11 @@ _EFFORT_SCORES: Mapping[str | None, int] = {
 }
 
 _ROLE_TOOL_AFFINITY: Mapping[str, tuple[str, ...]] = {
-    "scout": ("traex", "codex", "grok", "dsh", "gemini", "agy", "claude", "coco", "aiden"),
-    "planner": ("claude", "agy", "aiden", "coco", "codex", "dsh", "traex", "gemini", "grok"),
-    "worker": ("codex", "claude", "coco", "agy", "traex", "dsh", "grok", "gemini", "aiden"),
-    "reviewer": ("claude", "aiden", "agy", "codex", "dsh", "grok", "traex", "gemini", "coco"),
-    "synthesizer": ("claude", "agy", "codex", "dsh", "coco", "aiden", "traex", "gemini", "grok"),
+    "scout": ("traex", "codex", "grok", "dsh", "freehand", "gemini", "agy", "claude", "coco", "aiden"),
+    "planner": ("claude", "agy", "aiden", "coco", "codex", "dsh", "freehand", "traex", "gemini", "grok"),
+    "worker": ("codex", "claude", "coco", "agy", "traex", "dsh", "freehand", "grok", "gemini", "aiden"),
+    "reviewer": ("claude", "aiden", "agy", "codex", "dsh", "freehand", "grok", "traex", "gemini", "coco"),
+    "synthesizer": ("claude", "agy", "codex", "dsh", "freehand", "coco", "aiden", "traex", "gemini", "grok"),
 }
 
 

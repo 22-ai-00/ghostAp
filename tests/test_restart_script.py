@@ -219,7 +219,7 @@ def test_application_startup_can_preheat_model_capabilities_when_explicitly_enab
     app.run()
 
     assert preheat_calls == [
-        (["coco", "claude", "aiden", "codex", "gemini", "traex", "grok", "dsh", "agy"], "/repo")
+        (["coco", "claude", "aiden", "codex", "gemini", "traex", "grok", "dsh", "agy", "freehand"], "/repo")
     ]
     assert events == [
         "codex-preheat",

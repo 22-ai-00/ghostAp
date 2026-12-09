@@ -868,6 +868,19 @@ class ModelFailureAwareSession(_SessionWrapper):
                 new_args = self._replace_claude_effort_flags(new_args, claude_effort)
             else:
                 new_args = self._strip_claude_effort_flags(new_args)
+        elif agent_lower == "freehand":
+            try:
+                from ..acp.providers import get_providers
+
+                fh_provider = get_providers().get("freehand")
+                if fh_provider is not None:
+                    _fh_cmd, fh_args = fh_provider.get_serve_command(to_model)
+                    new_args = list(fh_args)
+                    replaced = True
+                else:
+                    new_args, replaced = _replace_model_in_agent_args(agent_args, argv_model)
+            except Exception:
+                new_args, replaced = _replace_model_in_agent_args(agent_args, argv_model)
         else:
             new_args, replaced = _replace_model_in_agent_args(agent_args, argv_model)
             if agent_lower in {"codex", "codex_w"}:

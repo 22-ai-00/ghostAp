@@ -9,7 +9,7 @@ from typing import Any, Iterable, Sequence
 
 _AGENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _EFFORT_CAPABLE_TOOLS = frozenset(
-    {"codex", "codex_w", "claude", "claude_w", "agy", "agy_b", "traex", "dsh"}
+    {"codex", "codex_w", "claude", "claude_w", "agy", "agy_b", "traex", "dsh", "freehand"}
 )
 
 
@@ -92,6 +92,23 @@ def resolve_effective_model_name(
         if raw_model and raw_model.lower() == "default":
             return None
         return raw_model
+
+    if tool == "freehand":
+        from src.acp.freehand_selection import (
+            FREEHAND_DEFAULT_EFFORT_TOKEN,
+            FREEHAND_DEFAULT_MODEL_TOKEN,
+            compose_freehand_model_selection,
+            split_freehand_model_selection,
+        )
+
+        emb_base, emb_effort = split_freehand_model_selection(raw_model)
+        resolved_effort = eff or emb_effort
+        if resolved_effort == FREEHAND_DEFAULT_EFFORT_TOKEN:
+            resolved_effort = None
+        base = emb_base or (FREEHAND_DEFAULT_MODEL_TOKEN if resolved_effort else None)
+        if base is None:
+            return None
+        return compose_freehand_model_selection(base, resolved_effort)
 
     if tool in {"claude", "claude_w"}:
         from src.acp.claude_selection import (
@@ -438,6 +455,7 @@ def select_auto_orchestrator(
         "grok",
         "dsh",
         "agy",
+        "freehand",
         "aiden",
         "gemini",
         "coco",

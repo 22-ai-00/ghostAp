@@ -160,7 +160,7 @@ def _extract_current_base_model(
         return None
     if not (
         cap.supports_effort
-        and tool in {"traex", "codex", "codex_w", "claude", "claude_w", "agy", "agy_b"}
+        and tool in {"traex", "codex", "codex_w", "claude", "claude_w", "agy", "agy_b", "freehand"}
     ):
         return raw_current
 

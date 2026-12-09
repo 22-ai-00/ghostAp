@@ -191,13 +191,13 @@ def test_agy_b_command_resolves_but_is_excluded_from_feishu_slash_panel() -> Non
     discoverable = {action.command for action in get_slash_discoverable_actions()}
     assert "/agy-b" not in discoverable
     assert "/enter_agy_b" not in discoverable
-    assert len(discoverable) == 23
+    assert len(discoverable) == 24
 
     panel = {command.name for command in MAIN_AGENT_COMMANDS}
     assert "/agy-b" not in panel
-    assert len(panel) == 23
+    assert len(panel) == 24
 
-    assert len(VISIBLE_BACKEND_SPECS) == 9
+    assert len(VISIBLE_BACKEND_SPECS) == 10
     assert all(spec.mode_key != "agy_b" for spec in VISIBLE_BACKEND_SPECS)
 
 

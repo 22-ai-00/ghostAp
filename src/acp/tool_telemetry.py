@@ -810,6 +810,13 @@ def collect_tool_settings_snapshot(
                 probe_error = cfg_err
         else:
             capability_note = f"宿主机未检测到 `{cli_cmd}` CLI，仅展示 GhostAP 已保存运行参数。"
+    elif tool_key == "freehand":
+        from .freehand_selection import load_freehand_config_summary
+
+        backend_config_summary = load_freehand_config_summary()
+        capability_note = (
+            "freehand 运行设置由 GhostAP 模型/Effort 启动参数与 ~/.freehand/config.json 协同托管。"
+        )
     else:
         capability_note = (
             f"{tool_key} 运行设置由 GhostAP 模型与会话控制面托管。"

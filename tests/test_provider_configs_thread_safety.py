@@ -63,9 +63,9 @@ class TestGetProvidersThreadSafety:
                 futures = [pool.submit(_worker) for _ in range(8)]
                 results = [f.result(timeout=10) for f in as_completed(futures)]
 
-        # _make_custom_help_checker_with_cache_handle is called seven times
-        # (aiden + gemini + traex + grok + dsh + agy + agy_b) but only in ONE init path.
-        assert build_count == 7, f"Expected 7 checker builds (aiden+gemini+traex+grok+dsh+agy+agy_b), got {build_count}"
+        # _make_custom_help_checker_with_cache_handle is called eight times
+        # (aiden + gemini + traex + grok + dsh + agy + agy_b + freehand) but only in ONE init path.
+        assert build_count == 8, f"Expected 8 checker builds (aiden+gemini+traex+grok+dsh+agy+agy_b+freehand), got {build_count}"
 
         # All threads must have received the same dict object (identity check)
         first = results[0]
@@ -136,7 +136,7 @@ class TestProvidersCacheInvalidation:
              patch.object(providers_mod, "_make_resolve_checker", return_value=lambda: True):
             providers = get_providers()
 
-        expected_names = {"coco", "claude", "claude_w", "aiden", "codex", "codex_w", "gemini", "traex", "grok", "dsh", "agy", "agy_b"}
+        expected_names = {"coco", "claude", "claude_w", "aiden", "codex", "codex_w", "gemini", "traex", "grok", "dsh", "agy", "agy_b", "freehand"}
         assert set(providers.keys()) == expected_names
 
     def test_single_lock_no_intermediate_caches(self) -> None:

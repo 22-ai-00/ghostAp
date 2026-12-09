@@ -736,6 +736,9 @@ class SyncACPSession(PromptGenerationTracker):
     def _uses_agy_acp(self) -> bool:
         return (self._agent_type or "").strip().lower() in {"agy", "agy_b"}
 
+    def _uses_freehand_acp(self) -> bool:
+        return (self._agent_type or "").strip().lower() == "freehand"
+
     @property
     def supports_background_tool_continuation(self) -> bool:
         """Whether end_turn with in-progress outer tools represents a reactive background yield."""
@@ -1479,6 +1482,11 @@ class SyncACPSession(PromptGenerationTracker):
         Falls back gracefully for agents that don't support the method.
         """
         if not self._acp_session or not self._loop:
+            return False
+        if self._uses_freehand_acp():
+            # Freehand ACP v1 binds model/effort via startup CLI flags and does
+            # not implement session/set_model or session/set_config_option; return
+            # False cleanly so callers recycle the session with updated flags.
             return False
         try:
             if self._uses_traex_acp():

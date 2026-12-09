@@ -34,7 +34,7 @@ _BUILTIN_ENV_TEMPLATE = """\
 APP_ID=your_app_id
 APP_SECRET=your_app_secret
 
-# ── 默认 ACP 工具（coco/claude/aiden/codex/gemini/traex/grok/dsh/agy，留空为纯 Shell）──
+# ── 默认 ACP 工具（coco/claude/aiden/codex/gemini/traex/grok/dsh/agy/freehand，留空为纯 Shell）──
 DEFAULT_ACP_TOOL=coco
 
 # ── 管理员（在飞书私聊 Bot 发送 /setadmin 自动绑定）──

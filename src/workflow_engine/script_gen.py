@@ -41,6 +41,7 @@ _CAPABILITY_NOTES = {
     "grok": "Grok Build 擅长原生 ACP 编程与代码库任务。",
     "dsh": "DeepSeek Harness 擅长 DeepSeek 模型驱动的原生 ACP 编程任务。",
     "agy": "AGY (Google Antigravity) 擅长多模型推理与原生 ACP 代码库任务。",
+    "freehand": "Freehand 擅长原生 ACP 自主工具调用、上下文治理与灵活多模型任务。",
 }
 
 

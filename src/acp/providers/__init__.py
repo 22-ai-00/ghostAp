@@ -346,6 +346,46 @@ class GrokACPProvider(GenericACPProvider):
         return self._config.tool_name, args
 
 
+class FreehandACPProvider(GenericACPProvider):
+    """Native Freehand ACP v1 provider.
+
+    Freehand exposes ACP over stdio as ``freehand [--model M] [--effort E] acp``.
+    ``--model`` and ``--effort`` are top-level options and must precede the ``acp``
+    subcommand.
+    """
+
+    def normalize_model_name(self, model_name: Optional[str] = None) -> Optional[str]:
+        from ..freehand_selection import (
+            FREEHAND_DEFAULT_MODEL_TOKEN,
+            split_freehand_model_selection,
+        )
+
+        m = str(model_name or "").strip()
+        if not m:
+            return None
+        base, effort = split_freehand_model_selection(m)
+        if base == FREEHAND_DEFAULT_MODEL_TOKEN and effort is None:
+            return None
+        return m
+
+    def get_serve_command(self, model_name: Optional[str] = None) -> tuple[str, list[str]]:
+        from ..freehand_selection import (
+            FREEHAND_DEFAULT_EFFORT_TOKEN,
+            FREEHAND_DEFAULT_MODEL_TOKEN,
+            split_freehand_model_selection,
+        )
+
+        normalized = self.normalize_model_name(model_name)
+        base, effort = split_freehand_model_selection(normalized)
+        args: list[str] = []
+        if base and base != FREEHAND_DEFAULT_MODEL_TOKEN:
+            args.extend(["--model", base])
+        if effort and effort != FREEHAND_DEFAULT_EFFORT_TOKEN:
+            args.extend(["--effort", effort])
+        args.extend(self._config.serve_args)
+        return (self._config.binary_name or self._config.tool_name), args
+
+
 _checkers: dict[str, tuple] | None = None
 _providers: dict[str, GenericACPProvider] | None = None
 _init_lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
@@ -398,6 +438,10 @@ def _ensure_providers() -> dict[str, GenericACPProvider]:
             ["agy-b", "acp", "--help"],
             ["usage:", "agy acp", "stdio"],
         )
+        freehand = _make_custom_help_checker_with_cache_handle(
+            ["freehand", "acp", "--help"],
+            ["usage:", "freehand acp"],
+        )
         _checkers = {
             "aiden": aiden,
             "codex": codex,
@@ -407,6 +451,7 @@ def _ensure_providers() -> dict[str, GenericACPProvider]:
             "dsh": dsh,
             "agy": agy,
             "agy_b": agy_b,
+            "freehand": freehand,
         }
 
         _aiden_checker, _aiden_help_loader, _ = aiden
@@ -417,6 +462,7 @@ def _ensure_providers() -> dict[str, GenericACPProvider]:
         _dsh_checker, _dsh_help_loader, _ = dsh
         _agy_checker, _agy_help_loader, _ = agy
         _agy_b_checker, _agy_b_help_loader, _ = agy_b
+        _freehand_checker, _freehand_help_loader, _ = freehand
 
         # --- 2) build configs ---
         configs = [
@@ -508,6 +554,12 @@ def _ensure_providers() -> dict[str, GenericACPProvider]:
                 availability_checker=_agy_b_checker,
                 help_blob_loader=_agy_b_help_loader,
             ),
+            _ProviderConfig(
+                tool_name="freehand",
+                serve_args=["acp"],
+                availability_checker=_freehand_checker,
+                help_blob_loader=_freehand_help_loader,
+            ),
         ]
 
         # --- 3) build and register providers ---
@@ -519,6 +571,8 @@ def _ensure_providers() -> dict[str, GenericACPProvider]:
                 p = TraexACPProvider(cfg)
             elif cfg.tool_name == "grok":
                 p = GrokACPProvider(cfg)
+            elif cfg.tool_name == "freehand":
+                p = FreehandACPProvider(cfg)
             else:
                 p = GenericACPProvider(cfg)
             result[cfg.tool_name] = p
@@ -587,5 +641,6 @@ __all__ = [
     "GenericACPProvider",
     "CodexACPProvider",
     "GrokACPProvider",
+    "FreehandACPProvider",
     "CODEX_ACP_NPM_PACKAGE",
 ]

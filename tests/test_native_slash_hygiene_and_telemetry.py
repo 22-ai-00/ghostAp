@@ -234,6 +234,7 @@ def test_static_catalog_all_11_tools_live_merge_and_partition() -> None:
         "aiden",
         "grok",
         "dsh",
+        "freehand",
     }
     assert set(STATIC_TOOL_NATIVE_COMMANDS.keys()) == expected_tools
     for tool in expected_tools:

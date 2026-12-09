@@ -46,6 +46,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "grok": "xAI 原生 ACP 编程",
     "dsh": "DeepSeek Harness 原生 ACP 编程",
     "agy": "Google Antigravity 原生 ACP 编程",
+    "freehand": "Freehand 原生 ACP 编程",
 }
 
 # --- Journal ---

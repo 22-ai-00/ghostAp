@@ -22,6 +22,7 @@ EXPECTED_PANEL_COMMANDS = {
     "/grok",
     "/dsh",
     "/agy",
+    "/freehand",
     "/model",
     "/cmds",
     "/stop",
@@ -42,7 +43,7 @@ def test_slash_panel_is_trimmed_to_common_commands() -> None:
     discoverable = {action.command for action in get_slash_discoverable_actions()}
 
     assert discoverable == EXPECTED_PANEL_COMMANDS
-    assert len(discoverable) == 23
+    assert len(discoverable) == 24
     # MAIN_AGENT_COMMANDS is a pure projection of the discoverable set.
     assert registered == discoverable
 

@@ -665,6 +665,7 @@ class WorkflowHandler(
                 "grok",
                 "dsh",
                 "agy",
+                "freehand",
                 "aiden",
                 "gemini",
                 "coco",

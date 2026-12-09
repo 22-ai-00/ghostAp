@@ -37,6 +37,7 @@ class ContextSourceMode(Enum):
     DSH = "dsh"
     AGY = "agy"
     AGY_B = "agy_b"
+    FREEHAND = "freehand"
     SHELL = "shell"
     DEEP_ENGINE = "deep_engine"
 

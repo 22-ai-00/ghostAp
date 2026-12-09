@@ -28,6 +28,7 @@ from src.feishu.handlers.programming import (
     CocoModeHandler,
     CodexModeHandler,
     DSHModeHandler,
+    FreehandModeHandler,
     GeminiModeHandler,
     GrokModeHandler,
     TraexModeHandler,
@@ -51,6 +52,7 @@ BACKENDS = (
     ("grok", GrokModeHandler, "grok-build"),
     ("dsh", DSHModeHandler, '["deepseek-official","deepseek-v4-flash","high"]'),
     ("agy", AGYModeHandler, "gemini-4-hydrogen/xhigh"),
+    ("freehand", FreehandModeHandler, "gemini-neon/high"),
 )
 
 
@@ -94,6 +96,7 @@ def _context(backend: str, manager) -> HandlerContext:
         dsh_manager=managers["dsh"],
         agy_manager=managers["agy"],
         agy_b_manager=managers["agy_b"],
+        freehand_manager=managers["freehand"],
         intent_recognizer=MagicMock(),
         scheduler=MagicMock(),
         project_manager=project_manager,
@@ -1771,6 +1774,7 @@ def test_tools_list_uses_programming_availability_without_acp_probe(
         "grok",
         "dsh",
         "agy",
+        "freehand",
     ]
     assert all(
         call.kwargs
@@ -1792,7 +1796,7 @@ def test_tools_status_uses_programming_availability_without_acp_probe(
         "src.feishu.handlers.system.is_programming_tool_available",
         availability,
     )
-    for name in ("coco", "claude", "aiden", "codex", "gemini", "traex", "grok", "dsh", "agy"):
+    for name in ("coco", "claude", "aiden", "codex", "gemini", "traex", "grok", "dsh", "agy", "freehand"):
         getattr(ctx, f"{name}_manager").list_active_sessions.return_value = []
     system.reply_interactive_card = MagicMock()
 
@@ -1808,6 +1812,7 @@ def test_tools_status_uses_programming_availability_without_acp_probe(
         "grok",
         "dsh",
         "agy",
+        "freehand",
     ]
     assert all(
         call.kwargs

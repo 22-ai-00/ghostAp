@@ -43,8 +43,8 @@ def _make_handlers_map() -> dict:
 
 
 def test_backend_meta_ssot_covers_all_11_backends() -> None:
-    assert len(ALL_BACKEND_METAS) == 12
-    assert len(VISIBLE_BACKEND_METAS) == 9
+    assert len(ALL_BACKEND_METAS) == 13
+    assert len(VISIBLE_BACKEND_METAS) == 10
     assert {m.mode_key for m in VISIBLE_BACKEND_METAS} & {"claude_w", "codex_w", "agy_b"} == set()
 
     for meta in ALL_BACKEND_METAS:
@@ -54,7 +54,7 @@ def test_backend_meta_ssot_covers_all_11_backends() -> None:
         assert get_backend_meta(meta.cli_name) == meta
 
     # Header titles and mode resolution cover previously-omitted backends
-    for key in ("codex", "aiden", "claude_w", "codex_w", "agy", "agy_b"):
+    for key in ("codex", "aiden", "claude_w", "codex_w", "agy", "agy_b", "freehand"):
         proj = ProjectContext(project_id="p1", project_name="demo", root_path="/tmp/demo")
         proj.set_programming_mode(key, True, session_id="s1", query_count=4)
         resolved = resolve_project_programming_mode(proj)
@@ -380,7 +380,7 @@ def test_ssot_parity_across_mode_handlers_acp_catalog_intent_and_context() -> No
     from src.utils.engine_identity import resolve_engine_identity
 
     expected_keys = [spec.mode_key for spec in backend_ssot.ALL_BACKEND_SPECS]
-    assert len(expected_keys) == 12
+    assert len(expected_keys) == 13
 
     # Card compatibility aliases re-export the exact SSOT objects
     assert ALL_BACKEND_METAS is backend_ssot.ALL_BACKEND_SPECS

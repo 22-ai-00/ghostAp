@@ -190,7 +190,7 @@ class TestGhostapCLI:
         assert "Node.js (>= 20.0.0, /wf)" in out
         assert "v22.5.0" in out
         assert "configured" in out
-        assert "(3/9 detected)" in out
+        assert "(3/10 detected)" in out
 
         for spec in VISIBLE_BACKEND_SPECS:
             assert spec.cli_name in out
@@ -219,7 +219,7 @@ class TestGhostapCLI:
         out = capsys.readouterr().out
         assert "incomplete: APP_ID, APP_SECRET" in out
         assert "WARN" in out
-        assert "(0/9 detected)" in out
+        assert "(0/10 detected)" in out
 
 
 class TestWheelPackaging:
