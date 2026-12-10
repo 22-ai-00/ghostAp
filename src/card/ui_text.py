@@ -96,7 +96,6 @@ UI_TEXT = {
     "qa_btn_list_projects": "📋 项目列表",
     "system_already_in_mode": "💭 当前已经在智能模式中",
     "system_not_set": "未设置",
-    "system_auto": "自动",
     "system_on": "开启",
     "system_off": "关闭",
     "system_no_project": "无",
