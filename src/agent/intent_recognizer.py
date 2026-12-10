@@ -377,9 +377,7 @@ class IntentRecognizer:
         self.intent_matcher = self._build_intent_matcher()
 
     EXIT_KEYWORDS = {"退出", "结束", "exit", "quit", "不用了", "算了"}
-    PROJECT_SWITCH_KEYWORDS = {"切换项目", "换项目", "换到项目", "去项目", "打开项目"}
     PROJECT_LIST_KEYWORDS = {"项目列表", "所有项目", "有哪些项目", "看看项目"}
-    DIR_KEYWORDS = {"切换目录", "去目录", "进入目录", "当前目录", "上级目录", "cd "}
 
     EXIT_MODE_KEYWORDS = {"退出模式", "退出编程模式"}
 
@@ -407,9 +405,7 @@ class IntentRecognizer:
         for spec in ALL_BACKEND_METAS
     }
 
-    DEEP_MODE_KEYWORDS = {"deep模式", "深度模式", "deep agent", "复杂任务", "大任务"}
 
-    HELP_KEYWORDS = {"帮助", "help", "使用说明", "怎么用", "如何使用"}
 
     COMMAND_TYPO_MAP = {
         "/calude": "/claude",

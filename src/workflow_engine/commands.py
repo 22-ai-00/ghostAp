@@ -7,10 +7,8 @@ rather than maintaining their own hard-coded sets.
 from __future__ import annotations
 
 # Engine identifier used in thread context mode field
-ENGINE_MODE: str = "workflow"
 
 # Display name shown in UI/cards
-ENGINE_DISPLAY_NAME: str = "WF"
 
 # --- Command sets ---
 
@@ -36,10 +34,6 @@ LONG_COMMANDS: frozenset[str] = frozenset({
 TOPIC_ENGINE_COMMANDS: frozenset[str] = SHORT_COMMANDS | LONG_COMMANDS
 
 # Commands that accept trailing arguments (e.g., "/wf do code review")
-PREFIX_COMMANDS: frozenset[str] = frozenset({
-    "/wf",
-    "/workflow",
-})
 
 # All workflow prefixes for is_workflow_command matching
 ALL_PREFIXES: tuple[str, ...] = tuple(sorted(TOPIC_ENGINE_COMMANDS, key=len, reverse=True))

@@ -284,11 +284,6 @@ _COMPATIBILITY_BY_COMMAND.update(
         for token in (action.command, *action.aliases)
     }
 )
-COMPATIBILITY_TOKENS = frozenset(
-    token
-    for action in COMPATIBILITY_ACTIONS
-    for token in (action.command, *action.aliases)
-)
 
 
 @dataclass(frozen=True, slots=True)

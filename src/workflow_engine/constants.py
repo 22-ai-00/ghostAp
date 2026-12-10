@@ -86,7 +86,6 @@ PROGRESS_HEARTBEAT_S: float = 10.0
 # Default agent type used for AI script generation (can be overridden per workflow)
 DEFAULT_SCRIPT_GEN_AGENT_TYPE: str = "coco"
 # Keep backward compatibility
-SCRIPT_GEN_AGENT_TYPE: str = DEFAULT_SCRIPT_GEN_AGENT_TYPE
 
 # Automatic orchestrator default
 DEFAULT_ORCHESTRATOR_AGENT: str = "traex"

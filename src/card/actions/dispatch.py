@@ -22,7 +22,6 @@ SPEC_STOP = "spec_stop"  # Force-stop current Spec engine execution
 # ---------------------------------------------------------------------------
 ENGINE_STOP = "engine_stop"  # Generic stop — routed by engine_type at dispatch time
 PROGRAMMING_STOP = "programming_stop"  # Stop active ordinary programming turn without exiting mode
-ENGINE_RESTART = "engine_restart"  # Restart engine after TTL timeout or completion
 TTL_KEEP_ALIVE = "ttl_keep_alive"  # User requests to keep session alive (reset idle timer)
 MODE_FULL = "mode_full"  # Switch card to full (detailed) view mode
 MODE_COMPACT = "mode_compact"  # Switch card to compact (minimal) view mode
@@ -162,7 +161,6 @@ SHOW_HELP_MENU = "show_help_menu"  # Display help menu card
 ENTER_DEEP_PROMPT = "enter_deep_prompt"  # Quick-enter Deep mode from status card
 SHOW_DEEP_STATUS = "show_deep_status"  # Show Deep engine execution status
 RETRY_COMMAND = "retry_command"  # Retry the last failed command
-CONTINUE_DEGRADED = "continue_degraded"  # Continue with the available degraded capability
 SHOW_ERROR_DETAILS = "show_error_details"  # Show diagnostics for a degraded/recoverable error card
 HELP_CATEGORY = "help_category"  # Navigate to a specific help category
 
