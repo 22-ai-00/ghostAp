@@ -85,16 +85,6 @@ class WSMessagePipelineMixin:
             set_current_thread_id,
         )
 
-        def release_message_reservation() -> None:
-            if (
-                message_reservation_id is not None
-                and message_reservation_owner is not None
-            ):
-                self._message_ingress_guard.release(
-                    message_reservation_id,
-                    message_reservation_owner,
-                )
-
         message_id = ""
         try:
             ingress_facts = self._extract_canonical_ingress_facts(data)

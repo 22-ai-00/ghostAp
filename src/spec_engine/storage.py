@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Iterable
 
 DEFAULT_SPEC_CACHE_ROOT = "~/.cache/ghostAp"
 RUN_STATE_FILENAME = "state.json"
@@ -71,10 +70,3 @@ def artifact_root_dir(root_path: str, settings, project_id: str) -> str:
 def run_state_path(root_path: str, settings, project_id: str) -> str:
     return os.path.join(artifact_root_dir(root_path, settings, project_id), RUN_STATE_FILENAME)
 
-
-def iter_artifact_base_dirs(root_path: str, settings) -> Iterable[str]:
-    seen: set[str] = set()
-    for path in (artifact_base_dir(root_path, settings), legacy_artifact_base_dir(root_path, settings)):
-        if path and path not in seen:
-            seen.add(path)
-            yield path

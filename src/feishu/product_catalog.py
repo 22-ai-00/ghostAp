@@ -398,12 +398,3 @@ def get_owner_actions() -> tuple[ProductAction, ...]:
 
     return EXECUTION_ACTIONS
 
-
-def format_owner_execution_lane_summary() -> str:
-    lines = ["**执行通道（完成度不影响 Owner 访问）**"]
-    for action in get_owner_actions():
-        aliases = " · ".join((action.command, *action.aliases))
-        lines.append(f"- **{action.label}** `{aliases}` · {action.completion.value} · {action.runtime_health.value}")
-        if action.blocking_reason:
-            lines.append(f"  当前缺口：{action.blocking_reason}")
-    return "\n".join(lines)
