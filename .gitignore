@@ -93,3 +93,6 @@ image.png
 .planning/
 result.json
 .claude/
+
+# local analysis scratch
+.tmp_analysis/

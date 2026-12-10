@@ -875,9 +875,6 @@ class MockToolCallProgress:
         self.field_meta = field_meta
 
 
-class MockLocation:
-    def __init__(self, path):
-        self.path = path
 
 
 class MockPlanEntry:

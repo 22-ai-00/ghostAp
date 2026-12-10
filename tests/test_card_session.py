@@ -301,21 +301,6 @@ class TestCardSessionLifecycle:
 # Phase 5: New edge-case tests for delivery failures, inbound_action, snapshot
 # ---------------------------------------------------------------------------
 
-class FailingDelivery:
-    """Mock delivery that raises on deliver."""
-
-    def __init__(self, fail_count: int = 999):
-        self._fail_count = fail_count
-        self._calls = 0
-
-    def deliver(self, *, session_id, chat_id, rendered, reply_to=None, is_terminal=False):
-        self._calls += 1
-        if self._calls <= self._fail_count:
-            raise ConnectionError("network error")
-        return []
-
-    def close(self, session_id):
-        pass
 
 
 # ==============================================================================
@@ -328,21 +313,6 @@ class FailingDelivery:
 # ---------------------------------------------------------------------------
 
 
-class CountingDelivery:
-    """Mock delivery that tracks calls and can toggle failure."""
-
-    def __init__(self):
-        self.deliver_calls = 0
-        self.close_calls = 0
-        self.fail_until = 0  # fail first N deliver calls
-
-    def deliver(self, *, session_id, chat_id, rendered, reply_to=None, is_terminal=False):
-        self.deliver_calls += 1
-        if self.deliver_calls <= self.fail_until:
-            raise ConnectionError("simulated failure")
-
-    def close(self, session_id):
-        self.close_calls += 1
 
 
 class TestTerminalRetry:

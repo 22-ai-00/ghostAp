@@ -21,12 +21,6 @@ class FakeDispatchable:
         self.events.append(event)
 
 
-def _make_text_chunk():
-    """Create a fake ACP TEXT_CHUNK event."""
-    from unittest.mock import MagicMock
-    evt = MagicMock()
-    evt.event_type = "text_chunk"  # Will be compared by ACPEventType
-    return evt
 
 
 class TestStreamBridgeProtocol:

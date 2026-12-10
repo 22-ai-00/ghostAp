@@ -74,18 +74,5 @@ class TimeoutSession(FakeSession):
         raise TimeoutError("fake timeout")
 
 
-class ErrorSession(FakeSession):
-    """Session whose prompt methods always raise ``RuntimeError``."""
-
-    def send_prompt(self, *args, **kwargs):
-        raise RuntimeError("Internal error")
 
 
-class AgentSessionSettings:
-    """Minimal settings stub for ``patch("src.agent_session.get_settings", ...)``.
-
-    Attributes match the subset accessed during session creation / tests.
-    """
-
-    acp_startup_timeout: int = 20
-    rate_limit_retry_enabled: bool = False

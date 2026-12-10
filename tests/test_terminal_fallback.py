@@ -146,26 +146,6 @@ class TestTerminalRetryFallback:
 
 
 
-class RejectingDeliveryClient:
-    """Mock delivery client that causes CardDelivery.deliver to return rejected."""
-
-    def __init__(self):
-        self.creates = []
-        self._counter = 0
-        self._reject_after = 1  # reject after first successful create
-
-    def create_card(self, chat_id, card_json, *, reply_to=None, reply_in_thread=None, idempotency_key=None):
-        self._counter += 1
-        self.creates.append({"chat_id": chat_id})
-        return (f"msg_{self._counter}", f"card_{self._counter}")
-
-    def update_card(self, card_id, card_json, *, sequence=0):
-        # Simulate reject by raising capacity error that CardDelivery maps to rejected
-        from src.card.delivery.engine import TransportError
-        raise TransportError("capacity exhausted")
-
-    def update_element(self, card_id, element_id, content, *, sequence=0):
-        pass
 
 
 class TestNotifyRejectedIntegration:

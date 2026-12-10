@@ -10,53 +10,6 @@ from src.deep_engine.models import DeepProject, DeepProjectStatus, EngineRunStat
 from src.deep_engine.progress import DeepProgress, _truncate_nested_data
 
 
-class _DummySession:
-    """Minimal session stub shared by Deep startup tests."""
-
-    def __init__(self, *a, **k):
-        self.session_id = "sid"
-        self.created_at = 0.0
-        self.last_active = 0.0
-        self.message_count = 0
-        self.last_query = ""
-
-    def describe_agent(self):
-        return "dummy"
-
-    def start(self, startup_timeout: float = 60, **kwargs):
-        return "sid"
-
-
-    def load_local_history(self, session_id=None, limit: int = 200):
-        return []
-
-    def cancel(self):
-        return None
-
-    def close(self):
-        return None
-
-    def to_snapshot(self):
-        return {}
-
-    def get_session_info(self):
-        return ""
-
-    def is_server_running(self):
-        return True
-
-    def is_server_healthy(self, healthcheck_timeout: float = 2.0):
-        return True
-
-    def send_prompt(self, *a, **k):
-        return MagicMock(stop_reason="end_turn")
-
-
-class _SessSettings:
-    acp_startup_timeout = 20
-    rate_limit_retry_enabled = False
-
-
 class TestDeepEngine:
     @patch("src.engine_base.get_settings")
     def _make_engine(self, mock_settings, **kwargs):
