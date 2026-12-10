@@ -1936,7 +1936,7 @@ class TestM2CoalescerErrorsAndReporting(unittest.TestCase):
         self.assertEqual(_strip_internal_details(cleaned_multi), cleaned_multi)
 
         end_idx, empty_flag = _scan_container_value(
-            '[\n  "closed_line1\n  SECRET_VAL"\n]', 0, multiline_budget=[0]
+            '[\n  "closed_line1\n  SECRET_VAL"\n]', 0
         )
         self.assertEqual(end_idx, 33)
         self.assertFalse(empty_flag)
