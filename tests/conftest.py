@@ -14,8 +14,6 @@ import pytest
 from src.card.delivery.engine import CardDelivery
 from src.card.delivery.registry import DeliveryRegistry
 from src.card.session import CardSession
-from src.card.state.models import CardMetadata
-from src.utils.retry import RetryPolicy
 
 
 @pytest.fixture(autouse=True)
@@ -104,10 +102,6 @@ class TrackingClient:
         self.updated.append(card_json)
 
 
-@pytest.fixture
-def tracking_client() -> TrackingClient:
-    """Provide a fresh TrackingClient instance."""
-    return TrackingClient()
 
 
 @pytest.fixture
@@ -134,94 +128,8 @@ def make_card_delivery():
             pass
 
 
-@pytest.fixture
-def make_card_session():
-    """Factory fixture: create a CardSession wired to a delivery.
-
-    Teardown calls close() on all created sessions and shutdown() on deliveries.
-    """
-    sessions: list[CardSession] = []
-    deliveries: list[CardDelivery] = []
-
-    def _factory(
-        *,
-        chat_id: str = "chat_test",
-        engine_type: str = "deep",
-        mode_name: str = "Test Agent",
-        delivery: CardDelivery | None = None,
-        client: TrackingClient | None = None,
-        session_id: str | None = None,
-    ) -> tuple[CardSession, TrackingClient]:
-        if client is None:
-            client = TrackingClient()
-        if delivery is None:
-            delivery = CardDelivery(client)
-            deliveries.append(delivery)
-        metadata = CardMetadata(engine_type=engine_type, mode_name=mode_name)
-        from src.card.session.config import SessionCallbacks, SessionConfig
-        config = SessionConfig(metadata=metadata, sync_delivery=True)
-        session = CardSession(
-            chat_id=chat_id,
-            config=config,
-            delivery=delivery,
-            session_id=session_id,
-            callbacks=SessionCallbacks(notify_callback=lambda _cid, _txt: None),
-        )
-        sessions.append(session)
-        return session, client
-
-    yield _factory
-
-    for s in sessions:
-        try:
-            s.close()
-        except Exception:
-            pass
-    for d in deliveries:
-        try:
-            d._shutdown()
-        except Exception:
-            pass
 
 
-@pytest.fixture
-def make_session_rotator(make_card_session):
-    """Factory fixture: create a SessionRotator with auto-cleanup.
-
-    Args (keyword only):
-        factory: Optional callable returning a CardSession. Defaults to
-                 a factory that creates sessions via make_card_session.
-        engine_type: Engine type for the initial session (default "deep").
-        session_id: Optional custom initial session ID.
-
-    Returns:
-        Tuple of (SessionRotator, initial_CardSession, TrackingClient).
-    """
-    from src.card.session.rotator import SessionRotator
-
-    rotators: list[SessionRotator] = []
-
-    def _factory(
-        *,
-        factory: object = None,
-        engine_type: str = "deep",
-        session_id: str | None = None,
-    ):
-        initial_session, client = make_card_session(
-            engine_type=engine_type,
-            session_id=session_id,
-        )
-        rotator = SessionRotator(initial_session)
-        rotators.append(rotator)
-        return rotator, initial_session, client
-
-    yield _factory
-
-    for r in rotators:
-        try:
-            r.close()
-        except Exception:
-            pass
 
 
 
@@ -235,9 +143,6 @@ def cancel_event():
     return threading.Event()
 
 
-@pytest.fixture
-def fast_retry_policy():
-    return RetryPolicy(max_retries=2, retry_delay=0.01, jitter_factor=0)
 
 
 @pytest.fixture
