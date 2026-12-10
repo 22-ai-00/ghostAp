@@ -228,10 +228,6 @@ class SlashCommandReconciler:
 
         return await self._reconcile(())
 
-    async def observe_empty(self) -> bool:
-        """Query only; never mutate while reconciling an unknown cleanup."""
-
-        return not bool(await self._safe_list())
 
     async def _reconcile(
         self,

@@ -363,16 +363,6 @@ class ProjectContext:
                 return None
             return resolved_model
 
-    def get_acp_config(
-        self,
-        chat_id: Optional[str] = None,
-    ) -> tuple[Optional[str], Optional[str]]:
-        cid = self._normalized_chat_id(chat_id)
-        with self._chat_lock:
-            state = self.chat_states.get(cid) if cid else None
-            if state is not None and state.has_acp_config:
-                return state.acp_tool_name, state.acp_model_name
-            return self.acp_tool_name, self.acp_model_name
 
     @staticmethod
     def _normalized_tool_runtime_key(tool_name: str) -> str:
@@ -813,17 +803,6 @@ class ProjectContext:
             self.touch()
             return previous
 
-    def replace_acp_configuration(
-        self,
-        tool_name: str,
-        model_name: Optional[str],
-    ) -> tuple[Optional[str], Optional[str]]:
-        """Replace the saved tool/model pair and return legacy 2-tuple rollback state."""
-        with self._chat_lock:
-            previous = (self.acp_tool_name, self.acp_model_name)
-            self.acp_tool_name = tool_name
-            self.acp_model_name = model_name
-            return previous
 
     def replace_acp_configuration_for_chat(
         self,

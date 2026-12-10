@@ -42,8 +42,6 @@ def legacy_state_path(root_path: str, settings) -> str:
     return os.path.join(root_path, _setting_str(settings, "spec_state_filename", ".spec_engine_state.json"))
 
 
-def legacy_artifact_base_dir(root_path: str, settings) -> str:
-    return os.path.join(root_path, _setting_str(settings, "spec_artifacts_dirname", ".spec_engine"))
 
 
 def get_state_path(root_path: str, settings) -> str:

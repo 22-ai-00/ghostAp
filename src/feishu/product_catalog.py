@@ -393,8 +393,4 @@ def is_programming_entry_command(text: str) -> bool:
     return bool(resolved and resolved.action.enters_programming_mode)
 
 
-def get_owner_actions() -> tuple[ProductAction, ...]:
-    """The Owner menu's lane projection; completion is explanatory only."""
-
-    return EXECUTION_ACTIONS
 

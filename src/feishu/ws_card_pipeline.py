@@ -372,31 +372,6 @@ class WSCardPipelineMixin:
 
         return False
 
-    def _get_chat_mode(self, chat_id: str) -> str | None:
-        """Read structural chat mode from the official Chat API.
-
-        ``chat_type`` on this API is group visibility (private/public), so it
-        must never participate in DM authorization.
-        """
-        if not chat_id or chat_id == "unknown":
-            return None
-        try:
-            from lark_oapi.api.im.v1 import GetChatRequest
-
-            request = GetChatRequest.builder().chat_id(chat_id).build()
-            response = self._get_api_client().im.v1.chat.get(request)
-            if not response or not response.success() or not response.data:
-                logger.warning(
-                    "failed to resolve chat mode: chat=%s code=%s",
-                    chat_id[:12],
-                    getattr(response, "code", None),
-                )
-                return None
-            chat_mode = getattr(response.data, "chat_mode", None)
-            return chat_mode if chat_mode in {"p2p", "group", "topic"} else None
-        except Exception:
-            logger.warning("chat mode lookup failed: chat=%s", chat_id[:12], exc_info=True)
-            return None
 
     def _process_card_action_async(
         self,

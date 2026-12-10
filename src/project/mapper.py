@@ -214,23 +214,6 @@ class MessageLinker:
             chat_type=chat_type,
         )
 
-    def register_trusted_origin_with_tenant(
-        self,
-        origin_message_id: str,
-        *,
-        chat_id: str,
-        sender_id: str,
-        chat_type: str,
-        tenant_key: str,
-    ) -> bool:
-        """Atomically validate trusted coordinates and attach their tenant."""
-        return self._register_trusted_origin(
-            origin_message_id,
-            chat_id=chat_id,
-            sender_id=sender_id,
-            chat_type=chat_type,
-            tenant_key=tenant_key,
-        )
 
     def link_reply(self, origin_message_id: str, reply_message_id: str) -> None:
         if not origin_message_id or not reply_message_id:
