@@ -227,7 +227,6 @@ class Settings(BaseSettings):
     spec_review_timeout: int = 240
     spec_review_role_timeout_multipliers: dict[str, float] = {"architect": 1.5}
     spec_review_max_parallel: int = 3
-    spec_review_dynamic_roles_enabled: bool = True
     spec_review_dynamic_roles_max: int = 3
     spec_review_total_roles_max: int = 8
     spec_review_pass_streak_required: int = 2
