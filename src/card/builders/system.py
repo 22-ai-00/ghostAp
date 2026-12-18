@@ -10,7 +10,6 @@ from src.acp import native_commands as _native_commands_mod
 from src.acp.agy_selection import (
     canonical_agy_model_group,
     collapse_agy_orchestrator_group_names,
-    format_agy_group_option_label,
     format_agy_orchestrator_summary,
     format_agy_role_option_label,
     is_agy_orchestrator_model,
@@ -791,9 +790,13 @@ class SystemBuilder:
     ) -> tuple[str, str]:
         """Build the explicit model picker without activating a programming mode."""
         from src.card.render.model_cascade import (
+            format_model_option_labels,
+            format_model_selection_label,
             resolve_agy_orchestrator_cascade,
             resolve_model_cascade,
         )
+
+        max_cascade_model_options = 80
 
         tool = str(tool_name or "").strip().lower()
         is_agy_tool = tool in {"agy", "agy_b"}
@@ -939,10 +942,22 @@ class SystemBuilder:
 
         # The model picker must not depend on optional profile/effort metadata.
         if state.model_names:
-            group_option_items = (
-                [(value, format_agy_group_option_label(value)) for value in group_values]
-                if is_agy_tool
-                else None
+            capped_group_values = group_values
+            if len(group_values) > max_cascade_model_options:
+                kept: list[str] = []
+                for pinned in ("default", selected_group):
+                    if pinned and pinned in group_values and pinned not in kept:
+                        kept.append(pinned)
+                for candidate in group_values:
+                    if len(kept) >= max_cascade_model_options:
+                        break
+                    if candidate not in kept:
+                        kept.append(candidate)
+                capped_group_values = tuple(kept)
+            group_option_items = format_model_option_labels(
+                models,
+                capped_group_values,
+                is_agy=is_agy_tool,
             )
             elements.extend(
                 [
@@ -953,13 +968,32 @@ class SystemBuilder:
                     select_static(
                         name="model_group",
                         placeholder=UI_TEXT["system_acp_model_group_placeholder"],
-                        values=group_values,
+                        values=capped_group_values,
                         selected=selected_group,
                         action=group_action,
                         option_items=group_option_items,
                     ),
                 ]
             )
+            if len(group_values) > len(capped_group_values):
+                elements.append(
+                    {
+                        "tag": "markdown",
+                        "text_size": "notation",
+                        "content": (
+                            f"共发现 {len(group_values)} 个模型，下拉框展示前 {len(capped_group_values)} 个；"
+                            "其余可通过 `/model <模型名>` 指定，或发送 `/model list` 查看全量列表。"
+                        ),
+                    }
+                )
+            elif not is_agy_tool and len(group_values) > 2:
+                elements.append(
+                    {
+                        "tag": "markdown",
+                        "text_size": "notation",
+                        "content": f"当前共 {len(group_values)} 个可选模型；也可发送 `/model list` 查看完整列表。",
+                    }
+                )
             if use_orch_roles and orch_state is not None:
                 p_models = orch_state.planner_model_names or orch_state.role_model_names
                 e_models = orch_state.executor_model_names or orch_state.role_model_names
@@ -1125,9 +1159,10 @@ class SystemBuilder:
                     use_default_model=True,
                 ),
             )
+            confirm_display = format_model_selection_label(models, active_selection)
             confirm_button = build_callback_button(
                 text=UI_TEXT["system_acp_confirm_model"].format(
-                    model=active_selection,
+                    model=confirm_display,
                 ),
                 action=payload(
                     select_action,

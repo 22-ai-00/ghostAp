@@ -15,7 +15,6 @@ from typing import Any, Optional
 from src.acp.agy_selection import (
     canonical_agy_model_group,
     collapse_agy_orchestrator_group_names,
-    format_agy_group_option_label,
     format_agy_orchestrator_summary,
     format_agy_role_option_label,
     is_agy_orchestrator_model,
@@ -25,6 +24,7 @@ from src.card.actions import dispatch as action_ids
 from src.card.backend_meta import get_backend_meta
 from src.card.render.model_cascade import (
     AGYOrchestratorCascadeState,
+    format_model_option_labels,
     resolve_agy_orchestrator_cascade,
     resolve_model_cascade,
 )
@@ -41,6 +41,7 @@ from .core import CoreBuilder
 _CARD_BYTE_BUDGET = THRESHOLDS["CARD_BYTE_BUDGET"]
 _CARD_NODE_BUDGET = THRESHOLDS["CARD_NODE_BUDGET"]
 _MAX_SELECT_OPTIONS = 25
+_MAX_MODEL_SELECT_OPTIONS = 50
 _MAX_QUOTA_GROUPS = 6
 _MAX_BUCKETS_PER_GROUP = 6
 
@@ -362,6 +363,7 @@ def _coerce_model_options(models: Sequence[Any]) -> list[ACPModelOption]:
                 selection_variants=tuple(variants),
                 reasoning_efforts=efforts,
                 default_reasoning_effort=_get_field(item, "default_reasoning_effort"),
+                display_name=str(_get_field(item, "display_name", default="") or "").strip(),
             )
         )
     return out
@@ -677,6 +679,7 @@ def _render_model_cascade_elements(
     payload_fn: Any,
     *,
     orch_state: AGYOrchestratorCascadeState | None = None,
+    models: Sequence[ACPModelOption] = (),
 ) -> list[dict[str, Any]]:
     """Build ``model_group``, ``model_profile``, and ``model_effort`` elements."""
     elements: list[dict[str, Any]] = []
@@ -716,17 +719,14 @@ def _render_model_cascade_elements(
     capped_models = _cap_options_preserving(
         group_source_names,
         keep=(selected_group,),
-        limit=_MAX_SELECT_OPTIONS,
+        limit=_MAX_MODEL_SELECT_OPTIONS,
     )
-    model_options = [
-        (
-            m,
-            format_agy_group_option_label(m)
-            if is_agy_tool
-            else (UI_TEXT["system_tool_settings_default_model"] if m == "default" else m),
-        )
-        for m in capped_models
-    ]
+    model_options = format_model_option_labels(
+        models,
+        capped_models,
+        is_agy=is_agy_tool,
+        default_fallback_label=UI_TEXT["system_tool_settings_default_model"],
+    )
     elements.append({"tag": "markdown", "content": UI_TEXT["system_acp_model_group_label"]})
     elements.append(
         _build_select_static(
@@ -1195,7 +1195,15 @@ class ToolCockpitBuilder:
                 callback=_settings_payload(action_ids.SETTINGS_SELECT_TOOL),
             )
         )
-        elements.extend(_render_model_cascade_elements(tool, state, _settings_payload, orch_state=orch_state))
+        elements.extend(
+            _render_model_cascade_elements(
+                tool,
+                state,
+                _settings_payload,
+                orch_state=orch_state,
+                models=coerced_models,
+            )
+        )
 
         if tool in {"agy", "agy_b"}:
             elements.extend(

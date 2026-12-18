@@ -14,7 +14,7 @@ from typing import Any
 
 from src.acp.options import ACPModelOption, ACPModelSelectionVariant
 from src.card.actions import dispatch as action_ids
-from src.card.render.model_cascade import resolve_model_cascade
+from src.card.render.model_cascade import format_model_option_labels, resolve_model_cascade
 from src.card.schema import require_card_json_2
 from src.card.shared import build_callback_button, build_responsive_layout
 from src.card.shared.text_safety import neutralize_feishu_rich_text_controls
@@ -25,6 +25,7 @@ from src.workflow_engine.constants import MAX_WORKFLOW_AGENT_POOL_SIZE
 from src.workflow_engine.tool_registry import ToolCapability
 
 _MAX_SELECT_OPTIONS = 25
+_MAX_MODEL_SELECT_OPTIONS = 40
 _CARD_BYTE_BUDGET = THRESHOLDS["CARD_BYTE_BUDGET"]
 _CARD_NODE_BUDGET = THRESHOLDS["CARD_NODE_BUDGET"]
 
@@ -1126,12 +1127,13 @@ def build_workflow_config_card(
     capped_models = _cap_options_preserving(
         cascade.model_names,
         keep=("default", raw_resolved_model),
-        limit=_MAX_SELECT_OPTIONS,
+        limit=_MAX_MODEL_SELECT_OPTIONS,
     ) or ("default",)
-    model_ui_options = [
-        ("default", "default（默认模型）") if m == "default" else (m, m)
-        for m in capped_models
-    ]
+    model_ui_options = format_model_option_labels(
+        tool_options,
+        capped_models,
+        default_fallback_label="default（默认模型）",
+    )
     elements.append(
         _select_static(
             name="model_name",

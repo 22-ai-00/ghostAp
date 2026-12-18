@@ -362,6 +362,84 @@
         </div>
       </div>
     </div>
+
+    <!-- Case 4: Claude — third-party gateway (/v1/models) with human-readable display_name -->
+    <div class="card">
+      <div class="header">Claude 模型选择</div>
+      <div class="body">
+        <div class="prompt">请选择本次编程会话使用的模型配置。显式选择完成后才会初始化会话。</div>
+        <div class="section">
+          <label for="claude-gw-model">模型族</label>
+          <select id="claude-gw-model" class="remembered">
+            <option value="default">default（当前: DeepSeek V4.1 Flash 1214 (ARK)）</option>
+            <option value="claude-fable-5-dd-lla-otua">Auto All (LLMBox + Super Relay)</option>
+            <option value="claude-fable-5-dd-4121-hsalf-1.4v-keespeed" selected>DeepSeek V4.1 Flash 1214 (ARK)</option>
+            <option value="claude-fable-5-dd-orp-4v-keespeed">DeepSeek-V4-Pro</option>
+            <option value="claude-fable-5-dd-1.5-mlg">GLM-5.1</option>
+            <option value="claude-fable-5-dd-artsa-2.6-tpg">GPT-6.2-Astra</option>
+          </select>
+          <p class="hint">当前共 39 个可选模型；也可发送 <code>/model list</code> 查看完整列表。</p>
+
+          <label for="claude-gw-effort">Effort</label>
+          <select id="claude-gw-effort" class="remembered">
+            <option value="default">default</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high" selected>high</option>
+            <option value="xhigh">xhigh</option>
+            <option value="max">max</option>
+          </select>
+
+          <div class="button-row">
+            <button>使用后端默认</button>
+            <button class="primary">确认此模型：DeepSeek V4.1 Flash 1214 (ARK) / high</button>
+          </div>
+          <hr>
+          <div class="button-row"><button>刷新模型列表</button></div>
+          <p class="hint">下拉框展示人类可读 <code>display_name</code>，回传与持久化保持真实网关 ID（<code>claude-fable-5-dd-4121-hsalf-1.4v-keespeed/high</code>）。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Case 5: Codex — third-party model_provider (/v1/models) + CODEX_CONFIG -->
+    <div class="card">
+      <div class="header">Codex 模型选择</div>
+      <div class="body">
+        <div class="prompt">请选择本次编程会话使用的模型配置。显式选择完成后才会初始化会话。</div>
+        <div class="section">
+          <label for="codex-gw-model">模型族</label>
+          <select id="codex-gw-model" class="remembered">
+            <option value="auto-all">auto-all</option>
+            <option value="deepseek-v4.1-flash-1214">deepseek-v4.1-flash-1214</option>
+            <option value="glm-5.1" selected>glm-5.1</option>
+            <option value="gpt-6.2-astra">gpt-6.2-astra</option>
+            <option value="gemini-neon">gemini-neon</option>
+          </select>
+          <p class="hint">当前共 38 个可选模型；也可发送 <code>/model list</code> 查看完整列表。</p>
+
+          <label for="codex-gw-effort">Effort</label>
+          <select id="codex-gw-effort" class="remembered">
+            <option value="default">default</option>
+            <option value="none">none</option>
+            <option value="minimal">minimal</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="xhigh" selected>xhigh</option>
+            <option value="max">max</option>
+            <option value="ultra">ultra</option>
+          </select>
+
+          <div class="button-row">
+            <button>使用后端默认</button>
+            <button class="primary">确认此模型：glm-5.1/xhigh</button>
+          </div>
+          <hr>
+          <div class="button-row"><button>刷新模型列表</button></div>
+          <p class="hint">从 <code>~/.codex/config.toml</code> 自定义 provider 拉取 <code>/v1/models</code>，启动时经 <code>CODEX_CONFIG</code> 注入第三方模型与 Effort。</p>
+        </div>
+      </div>
+    </div>
     </div>
   </main>
   <script>

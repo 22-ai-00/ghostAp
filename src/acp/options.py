@@ -36,3 +36,4 @@ class ACPModelOption:
     selection_variants: tuple[ACPModelSelectionVariant, ...] = ()
     reasoning_efforts: tuple[str, ...] = ()
     default_reasoning_effort: str | None = None
+    display_name: str = ""

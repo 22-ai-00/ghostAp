@@ -196,7 +196,12 @@ def is_acp_model_cache_settled(tool_name: str, cwd: str | None = None) -> bool:
     from ..agent_session.backend_resolver import is_cli_backend
 
     if is_cli_backend(tool):
-        return True
+        if tool != "claude":
+            return True
+        from .gateway_models import is_claude_third_party_configured
+
+        if not is_claude_third_party_configured(cwd):
+            return True
 
     models, failed = _cached(_key(tool, cwd), tool)
     if models is not None or failed:
@@ -357,6 +362,119 @@ def _claude_cli_fallback(current_model: str | None) -> list[ACPModelOption]:
             )
         )
     return options
+
+
+def _ensure_claude_current_model(
+    models: list[ACPModelOption],
+    current_model: str | None,
+) -> list[ACPModelOption]:
+    """Ensure a saved Claude base/effort selection round-trips against a gateway catalog."""
+    copied = _copy(models)
+    saved_base, _saved_effort = split_claude_model_selection(current_model)
+    if saved_base and not any(opt.name == saved_base for opt in copied):
+        variants: list[ACPModelSelectionVariant] = [
+            ACPModelSelectionVariant(
+                name=saved_base,
+                model=saved_base,
+                effort=CLAUDE_DEFAULT_EFFORT_TOKEN,
+                is_default=False,
+            ),
+            *[
+                ACPModelSelectionVariant(
+                    name=compose_claude_model_selection(saved_base, level),
+                    model=saved_base,
+                    effort=level,
+                    is_default=False,
+                )
+                for level in CLAUDE_REASONING_EFFORTS
+            ],
+        ]
+        copied.append(
+            ACPModelOption(
+                name=saved_base,
+                description=saved_base,
+                is_default=False,
+                selection_variants=tuple(variants),
+                reasoning_efforts=CLAUDE_REASONING_EFFORTS,
+            )
+        )
+    return _mark_default(copied, current_model)
+
+
+def _fetch_claude_gateway_models_cached(
+    cwd: str | None,
+    current_model: str | None,
+    probe_timeout: float | None,
+) -> list[ACPModelOption]:
+    """Single-flight cached discovery for Claude third-party gateway models."""
+    from .gateway_models import discover_claude_gateway_model_options
+
+    tool = "claude"
+    key = _key(tool, cwd)
+    timeout = _probe_timeout(probe_timeout)
+    while True:
+        models, failed = _cached(key, tool)
+        if models is not None:
+            return _ensure_claude_current_model(models, current_model)
+        if failed:
+            return _claude_cli_fallback(current_model)
+
+        leader = False
+        with _cache_lock:
+            generation = _cache_generation.get(key, 0)
+            flight_key = (key, generation)
+            event = _inflight.get(flight_key)
+            if event is None:
+                event = threading.Event()
+                _inflight[flight_key] = event
+                leader = True
+
+        if leader:
+            models, failed = _cached(key, tool)
+            if models is not None or failed:
+                with _cache_lock:
+                    _inflight.pop(flight_key, None)
+                event.set()
+                return (
+                    _ensure_claude_current_model(models, current_model)
+                    if models is not None
+                    else _claude_cli_fallback(current_model)
+                )
+            break
+
+        event.wait(timeout=timeout + 5.0)
+        with _cache_lock:
+            invalidated = _cache_generation.get(key, 0) != generation
+        if invalidated:
+            continue
+        models, _failed = _cached(key, tool)
+        return (
+            _ensure_claude_current_model(models, current_model)
+            if models is not None
+            else _claude_cli_fallback(current_model)
+        )
+
+    try:
+        discovered = discover_claude_gateway_model_options(
+            cwd,
+            current_model=None,
+            timeout=timeout,
+        )
+        _store(key, discovered, generation=generation)
+    except Exception:
+        logger.debug("[ACP] Claude gateway model discovery failed", exc_info=True)
+        discovered = []
+        _store(key, [], generation=generation)
+    finally:
+        with _cache_lock:
+            _inflight.pop(flight_key, None)
+        event.set()
+
+    return (
+        _ensure_claude_current_model(discovered, current_model)
+        if discovered
+        else _claude_cli_fallback(current_model)
+    )
 
 
 def _codex_cli_fallback(current_model: str | None) -> list[ACPModelOption]:
@@ -899,6 +1017,14 @@ async def _probe_acp_models(
         from .freehand_selection import discover_freehand_model_options
 
         return await asyncio.to_thread(discover_freehand_model_options)
+    if tool_name == "codex":
+        import asyncio
+
+        from .gateway_models import discover_codex_gateway_models
+
+        gateway_models = await asyncio.to_thread(discover_codex_gateway_models, cwd)
+        if gateway_models:
+            return gateway_models
     request_error_cls = getattr(sys.modules[__name__], "RequestError")
     try:
         return await _probe_acp_models_once(tool_name, cwd)
@@ -1012,6 +1138,29 @@ def get_cached_acp_models(
     if is_cli_backend(tool):
         if is_codex_cli_backend(tool):
             return _codex_cli_fallback(current_model)
+        if tool == "claude":
+            models, _failed = _cached(_key(tool, cwd), tool)
+            if models:
+                return _ensure_claude_current_model(models, current_model)
+            if cwd:
+                global_models, _global_failed = _cached(_key(tool, None), tool)
+                if global_models:
+                    return _ensure_claude_current_model(global_models, current_model)
+            else:
+                now = time.time()
+                with _cache_lock:
+                    for (cached_tool, _cached_cwd), (
+                        cached_at,
+                        cached_models,
+                    ) in list(_probe_cache.items()):
+                        if (
+                            cached_tool == tool
+                            and now - cached_at <= _PROBE_TTL
+                            and cached_models
+                        ):
+                            return _ensure_claude_current_model(
+                                _copy(cached_models), current_model
+                            )
         return _claude_cli_fallback(current_model)
 
     key = _key(tool, cwd)
@@ -1060,6 +1209,13 @@ def fetch_acp_models(
     if is_cli_backend(tool):
         if is_codex_cli_backend(tool):
             return _codex_cli_fallback(current_model)
+        if tool == "claude":
+            from .gateway_models import is_claude_third_party_configured
+
+            if is_claude_third_party_configured(cwd):
+                return _fetch_claude_gateway_models_cached(
+                    cwd, current_model, probe_timeout
+                )
         return _claude_cli_fallback(current_model)
 
     key = _key(tool, cwd)

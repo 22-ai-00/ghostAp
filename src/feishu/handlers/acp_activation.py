@@ -388,6 +388,18 @@ class ACPActivationMixin:
                 live_is_cli = bool(getattr(live_session, "_is_agy_cli_session", False))
                 requires_transport_switch = target_is_cli != live_is_cli
             if (
+                not requires_transport_switch
+                and live_session is not None
+                and model_name is not None
+            ):
+                restart_check = getattr(
+                    live_session, "requires_model_session_restart", None
+                )
+                if callable(restart_check):
+                    requires_transport_switch = bool(
+                        restart_check(backend_model_name or model_name)
+                    )
+            if (
                 live_session is not None
                 and model_name is not None
                 and thread_id is None
@@ -488,6 +500,108 @@ class ACPActivationMixin:
                 if name and name not in names:
                     names.append(name)
         return names
+
+    @staticmethod
+    def _format_model_list_text(models: list, model_names: list[str]) -> str:
+        """Render a concise, readable model list for ``/model list``."""
+        items = list(models or ())
+        if not items:
+            return " · ".join(f"`{name}`" for name in model_names) or "default"
+
+        has_efforts = any(
+            bool(getattr(opt, "reasoning_efforts", ()))
+            for opt in items
+        )
+        has_display_names = any(
+            bool(
+                str(getattr(opt, "display_name", "") or "").strip()
+                and str(getattr(opt, "display_name", "") or "").strip()
+                != str(getattr(opt, "name", "") or "").strip()
+            )
+            for opt in items
+        )
+        if not has_efforts and not has_display_names and len(items) <= 6:
+            return " · ".join(f"`{name}`" for name in model_names) or "default"
+
+        lines: list[str] = []
+        seen: set[str] = set()
+        for opt in items:
+            name = str(getattr(opt, "name", "") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            disp = str(getattr(opt, "display_name", "") or "").strip()
+            if disp and disp != name:
+                lines.append(f"- `{disp}` (`{name}`)")
+            else:
+                lines.append(f"- `{name}`")
+        if not lines:
+            return "default"
+        body = "\n" + "\n".join(lines)
+        if has_efforts:
+            body += "\n思考强度（Effort）：可附加 `/<effort>`（如 `/high`、`/xhigh`），或发送 `/model` 打开下拉选择卡。"
+        return body
+
+    @staticmethod
+    def _resolve_model_input_alias(
+        tool_name: str,
+        models: list,
+        requested: str,
+    ) -> str:
+        """Resolve a user-typed model name or display_name (with optional /effort) to its canonical ID."""
+        raw = str(requested or "").strip()
+        if not raw or not models:
+            return raw
+
+        tool = str(tool_name or "").strip().lower()
+        base = raw
+        effort: Optional[str] = None
+        if tool in {"claude", "claude_w"}:
+            from ...acp.claude_selection import (
+                compose_claude_model_selection,
+                split_claude_model_selection,
+            )
+
+            split_base, effort = split_claude_model_selection(raw)
+            base = split_base or raw
+            compose_fn = compose_claude_model_selection
+        elif tool in {"codex", "codex_w"}:
+            from ...acp.model_selection import (
+                compose_codex_model_selection,
+                split_codex_model_selection,
+            )
+
+            split_base, effort = split_codex_model_selection(raw)
+            base = split_base or raw
+            compose_fn = compose_codex_model_selection
+        else:
+            compose_fn = lambda m, _e: m  # noqa: E731
+
+        needle = base.strip().casefold()
+        if not needle:
+            return raw
+
+        exact_name_matches: list[str] = []
+        display_matches: list[str] = []
+        for opt in models:
+            opt_name = str(getattr(opt, "name", "") or "").strip()
+            if not opt_name:
+                continue
+            if opt_name.casefold() == needle and opt_name not in exact_name_matches:
+                exact_name_matches.append(opt_name)
+            opt_disp = str(getattr(opt, "display_name", "") or "").strip()
+            if opt_disp and opt_disp.casefold() == needle and opt_name not in display_matches:
+                display_matches.append(opt_name)
+
+        matched: Optional[str] = None
+        if len(exact_name_matches) == 1:
+            matched = exact_name_matches[0]
+        elif len(display_matches) == 1:
+            matched = display_matches[0]
+
+        if not matched:
+            return raw
+        return compose_fn(matched, effort) if effort else matched
 
     def _commit_acp_configuration_for_chat(
         self,
@@ -679,6 +793,12 @@ class ACPActivationMixin:
             transport_mismatch = requires_agy_cli_orchestrator_session(model_name) != bool(
                 getattr(live_session, "_is_agy_cli_session", False)
             )
+        if not transport_mismatch and model_name is not None:
+            restart_check = getattr(
+                live_session, "requires_model_session_restart", None
+            )
+            if callable(restart_check):
+                transport_mismatch = bool(restart_check(model_name))
         if model_name is not None and not transport_mismatch:
             set_model = getattr(live_session, "set_model", None)
             if callable(set_model):
@@ -1777,7 +1897,7 @@ class ACPActivationMixin:
                         " × Executor 限定 `gemini-4-hydrogen`/`gemini-4-neon`/`claude-sonnet-5-5`）"
                     )
             else:
-                avail_str = " · ".join(f"`{name}`" for name in model_names) or "default"
+                avail_str = self._format_model_list_text(models, model_names)
             self.reply_text(
                 message_id,
                 _system_module().UI_TEXT["system_model_config_summary"].format(
@@ -1797,7 +1917,26 @@ class ACPActivationMixin:
 
             model_name = normalize_agy_model_input(model_name, model_names)
             valid_custom_agy = is_valid_agy_catalog_selection(models, model_name)
-        if model_name and model_names and model_name not in model_names and not valid_custom_agy:
+        elif model_name and model_name not in model_names:
+            model_name = self._resolve_model_input_alias(
+                tool_name, models, model_name
+            )
+        base_catalog_names = {
+            str(getattr(opt, "name", "") or "").strip()
+            for opt in (models or [])
+            if str(getattr(opt, "name", "") or "").strip()
+        }
+        is_synthetic_cli_default_only = (
+            tool_name in {"claude", "claude_w", "codex_w"}
+            and base_catalog_names == {"default"}
+        )
+        if (
+            model_name
+            and model_names
+            and model_name not in model_names
+            and not valid_custom_agy
+            and not is_synthetic_cli_default_only
+        ):
             self.reply_error(
                 message_id,
                 _system_module().UI_TEXT["system_acp_unknown_model"].format(model=model_name),

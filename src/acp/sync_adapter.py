@@ -759,15 +759,192 @@ class SyncACPSession(PromptGenerationTracker):
             return True
         return bool(await self._acp_session.set_config_option(secondary_config_id, secondary_value))
 
-    async def _apply_official_codex_selection(self, selection: str) -> bool:
+    @staticmethod
+    def _merge_codex_config_env(env: dict[str, str], model_name: Optional[str]) -> bool:
+        """Merge selected Codex model/effort into ``env['CODEX_CONFIG']`` JSON."""
+        from .model_selection import (
+            CODEX_DEFAULT_EFFORT_TOKEN,
+            CODEX_DEFAULT_MODEL_TOKEN,
+            split_codex_model_selection,
+        )
+
+        model_id, reasoning_effort = split_codex_model_selection(model_name)
+        patch: dict[str, Any] = {}
+        if model_id and model_id != CODEX_DEFAULT_MODEL_TOKEN:
+            patch["model"] = model_id
+        if reasoning_effort and reasoning_effort != CODEX_DEFAULT_EFFORT_TOKEN:
+            patch["model_reasoning_effort"] = reasoning_effort
+        if not patch:
+            return False
+
+        merged: dict[str, Any] = {}
+        existing_raw = str(env.get("CODEX_CONFIG") or "").strip()
+        if existing_raw:
+            try:
+                parsed = json.loads(existing_raw)
+                if isinstance(parsed, dict):
+                    merged.update(parsed)
+            except (ValueError, TypeError):
+                pass
+        merged.update(patch)
+        env["CODEX_CONFIG"] = json.dumps(merged, ensure_ascii=False)
+        return True
+
+    @staticmethod
+    def _extract_codex_config_option(
+        config_options: tuple[Any, ...],
+        *identifiers: str,
+    ) -> Any | None:
+        expected = {
+            stripped
+            for item in identifiers
+            if item and (stripped := str(item).strip())
+        }
+        if not expected:
+            return None
+        for wrapped in config_options:
+            root = getattr(wrapped, "root", wrapped)
+            if getattr(root, "type", None) == "boolean":
+                continue
+            keys = {str(getattr(root, "id", "") or "").strip()}
+            category = getattr(root, "category", None)
+            if isinstance(category, str):
+                keys.add(category.strip())
+            keys.discard("")
+            if keys & expected:
+                return root
+        return None
+
+    @staticmethod
+    def _flatten_config_option_values(root: Any) -> set[str]:
+        values: set[str] = set()
+        raw_options = getattr(root, "options", None)
+        if not raw_options or isinstance(raw_options, (str, bytes, dict)):
+            return values
+        for opt in raw_options:
+            nested = getattr(opt, "options", None)
+            if nested and not isinstance(nested, (str, bytes, dict)):
+                for item in nested:
+                    val = str(getattr(item, "value", "") or "").strip()
+                    if val:
+                        values.add(val)
+            else:
+                val = str(getattr(opt, "value", "") or "").strip()
+                if val:
+                    values.add(val)
+        return values
+
+    def requires_model_session_restart(self, model_name: Optional[str]) -> bool:
+        """Return True when switching to *model_name* requires replacing this session."""
+        if self._uses_freehand_acp():
+            return True
+        if not self._uses_official_codex_acp():
+            return False
+        acp_session = self._acp_session
+        getter = getattr(acp_session, "get_config_options", None) if acp_session is not None else None
+        config_options = tuple(getter() or ()) if callable(getter) else ()
+        if not config_options:
+            return False
+
+        from .model_selection import (
+            CODEX_DEFAULT_EFFORT_TOKEN,
+            CODEX_DEFAULT_MODEL_TOKEN,
+            split_codex_model_selection,
+        )
+
+        target_model, target_effort = split_codex_model_selection(model_name)
+        model_root = self._extract_codex_config_option(config_options, "model")
+        effort_root = self._extract_codex_config_option(
+            config_options, "reasoning_effort", "thought_level"
+        )
+        current_model_val = (
+            str(getattr(model_root, "current_value", "") or "").strip()
+            if model_root is not None
+            else ""
+        )
+        model_values = (
+            self._flatten_config_option_values(model_root)
+            if model_root is not None
+            else set()
+        )
+        effort_values = (
+            {v.lower() for v in self._flatten_config_option_values(effort_root)}
+            if effort_root is not None
+            else set()
+        )
+
+        if (
+            target_model
+            and target_model != CODEX_DEFAULT_MODEL_TOKEN
+            and model_values
+            and target_model not in model_values
+        ):
+            return True
+
+        if target_effort and target_effort != CODEX_DEFAULT_EFFORT_TOKEN:
+            same_or_default_model = (
+                not target_model
+                or target_model == CODEX_DEFAULT_MODEL_TOKEN
+                or target_model == current_model_val
+            )
+            if same_or_default_model and (
+                effort_root is None or target_effort.lower() not in effort_values
+            ):
+                return True
+
+        return False
+
+    async def _apply_official_codex_selection(
+        self,
+        selection: str,
+        *,
+        startup_configured: bool = False,
+    ) -> bool:
         """Apply a persisted Codex model/Effort selection over ACP config options."""
         if not self._acp_session:
             return False
-        from .model_selection import CODEX_DEFAULT_MODEL_TOKEN, split_codex_model_selection
+        from .model_selection import (
+            CODEX_DEFAULT_EFFORT_TOKEN,
+            CODEX_DEFAULT_MODEL_TOKEN,
+            split_codex_model_selection,
+        )
 
         model_id, reasoning_effort = split_codex_model_selection(selection)
         if not model_id:
             return False
+        if reasoning_effort == CODEX_DEFAULT_EFFORT_TOKEN:
+            reasoning_effort = None
+
+        if startup_configured:
+            getter = getattr(self._acp_session, "get_config_options", None)
+            config_options = tuple(getter() or ()) if callable(getter) else ()
+            if config_options:
+                model_root = self._extract_codex_config_option(config_options, "model")
+                effort_root = self._extract_codex_config_option(
+                    config_options, "reasoning_effort", "thought_level"
+                )
+                current_model_val = (
+                    str(getattr(model_root, "current_value", "") or "").strip()
+                    if model_root is not None
+                    else ""
+                )
+                current_effort_val = (
+                    str(getattr(effort_root, "current_value", "") or "").strip().lower()
+                    if effort_root is not None
+                    else ""
+                )
+                model_matches = (
+                    model_id == CODEX_DEFAULT_MODEL_TOKEN
+                    or (model_root is not None and current_model_val == model_id)
+                )
+                effort_matches = (
+                    reasoning_effort is None
+                    or effort_root is None
+                    or current_effort_val == reasoning_effort.lower()
+                )
+                if model_matches and effort_matches:
+                    return True
+
         if model_id == CODEX_DEFAULT_MODEL_TOKEN:
             if reasoning_effort is None:
                 return True
@@ -911,6 +1088,14 @@ class SyncACPSession(PromptGenerationTracker):
         if env_override is None and is_1m_variant((self._model_name or "").strip()):
             env_override = build_clean_env()
         env_override = apply_anthropic_betas(dict(env_override or {}), self._model_name)
+
+        codex_startup_configured = False
+        if self._uses_official_codex_acp() and self._model_name:
+            if not env_override:
+                env_override = build_clean_env()
+            codex_startup_configured = self._merge_codex_config_env(
+                env_override, self._model_name
+            )
         if not env_override:
             env_override = None
 
@@ -925,9 +1110,12 @@ class SyncACPSession(PromptGenerationTracker):
 
         # Codex ACP (both official `@agentclientprotocol/codex-acp` and native
         # `codex acp serve`) applies explicit model / reasoning_effort selection
-        # via session/set_config_option after new_session.
+        # via CODEX_CONFIG (official adapter startup) or session/set_config_option.
         if self._uses_codex_acp() and self._model_name:
-            applied = await self._apply_official_codex_selection(self._model_name)
+            applied = await self._apply_official_codex_selection(
+                self._model_name,
+                startup_configured=codex_startup_configured,
+            )
             if not applied:
                 with contextlib.suppress(Exception):
                     await self._acp_session.close()

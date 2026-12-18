@@ -11,6 +11,7 @@ from src.acp.agy_selection import (
     compose_agy_orchestrator_selection,
     filter_agy_executor_models,
     filter_agy_planner_models,
+    format_agy_group_option_label,
     get_agy_orchestrator_spec,
     is_agy_orchestrator_model,
     is_valid_agy_catalog_selection,
@@ -522,3 +523,73 @@ def resolve_agy_orchestrator_cascade(
         planner_model_names=planner_model_names,
         executor_model_names=executor_model_names,
     )
+
+
+def _clamp_label(text: str, max_len: int) -> str:
+    compact = " ".join(str(text or "").split())
+    if max_len <= 0 or len(compact) <= max_len:
+        return compact
+    return compact[: max(1, max_len - 1)].rstrip() + "…"
+
+
+def format_model_option_labels(
+    models: Sequence[ACPModelOption],
+    model_names: Sequence[str],
+    *,
+    is_agy: bool = False,
+    default_fallback_label: str | None = None,
+    max_label_len: int = 80,
+) -> list[tuple[str, str]]:
+    """Build ``(value, display_label)`` pairs for ``model_group`` dropdowns."""
+    if is_agy:
+        return [(name, format_agy_group_option_label(name)) for name in model_names]
+
+    display_by_name: dict[str, str] = {}
+    display_counts: dict[str, int] = {}
+    for opt in models or ():
+        opt_name = str(getattr(opt, "name", "") or "").strip()
+        raw_disp = str(getattr(opt, "display_name", "") or "").strip()
+        if not opt_name or not raw_disp or raw_disp == opt_name:
+            continue
+        display_by_name[opt_name] = raw_disp
+        if opt_name in model_names:
+            display_counts[raw_disp] = display_counts.get(raw_disp, 0) + 1
+
+    items: list[tuple[str, str]] = []
+    for name in model_names:
+        disp = display_by_name.get(name)
+        if disp:
+            label = f"{disp} ({name})" if display_counts.get(disp, 0) > 1 else disp
+            items.append((name, _clamp_label(label, max_label_len)))
+        elif name == "default" and default_fallback_label:
+            items.append((name, default_fallback_label))
+        else:
+            items.append((name, _clamp_label(name, max_label_len)))
+    return items
+
+
+def format_model_selection_label(
+    models: Sequence[ACPModelOption],
+    selection: str,
+    *,
+    max_label_len: int = 48,
+) -> str:
+    """Format a human-readable selection label for confirm buttons and banners."""
+    raw = str(selection or "").strip()
+    if not raw:
+        return ""
+    parsed = parse_model_selection(models, raw)
+    base_name = parsed.model if parsed is not None else raw
+    if base_name == "default":
+        return raw
+    opt = next(
+        (item for item in (models or ()) if getattr(item, "name", None) == base_name),
+        None,
+    )
+    disp = str(getattr(opt, "display_name", "") or "").strip() if opt is not None else ""
+    if not disp or disp == base_name:
+        return raw
+    effort = parsed.effort if parsed is not None else None
+    if effort and effort != "default":
+        return _clamp_label(f"{disp} / {effort}", max_label_len)
+    return _clamp_label(disp, max_label_len)

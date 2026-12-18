@@ -438,6 +438,7 @@ class ACPSession:
         self._load_epoch = 0
         self._attempted_load_targets: set[str] = set()
         self._available_commands: tuple[ACPAvailableCommand, ...] = ()
+        self._config_options: tuple[Any, ...] = ()
         self._last_usage: ACPUsageInfo | None = None
         self._prompt_cancelled = False
         self._swarm_active = False
@@ -601,6 +602,11 @@ class ACPSession:
         """Return latest live native slash commands advertised by this ACP session."""
         with self._handler_lock:
             return list(self._available_commands)
+
+    def get_config_options(self) -> tuple[Any, ...]:
+        """Return the config options advertised by this ACP session on startup."""
+        with self._handler_lock:
+            return self._config_options
 
     def get_usage_info(self) -> ACPUsageInfo | None:
         """Return latest token/cost usage snapshot reported by this ACP session."""
@@ -812,6 +818,10 @@ class ACPSession:
             phase = "new_session"
             session_resp = await self._conn.new_session(cwd=self._cwd)
             self._session_id = session_resp.session_id
+            with self._handler_lock:
+                self._config_options = tuple(
+                    getattr(session_resp, "config_options", None) or ()
+                )
             self._state.session_id = self._session_id
             self._state.is_active = True
             if self._uses_official_codex_acp():
