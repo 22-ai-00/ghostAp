@@ -17,6 +17,7 @@ from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from ..utils.env import resolve_executable
 from .constants import (
     AGENT_CALL_TIMEOUT_S,
     AGENT_UNLIMITED_BACKSTOP_S,
@@ -262,7 +263,7 @@ class RuntimeBridge:
     @classmethod
     def check_node_available(cls) -> bool:
         """Check that Node.js is installed and meets the minimum version."""
-        node_bin = shutil.which("node")
+        node_bin = resolve_executable("node", which_fn=shutil.which)
         if not node_bin:
             logger.warning("Node.js not found in PATH")
             return False
@@ -362,7 +363,7 @@ class RuntimeBridge:
                 "packaged Workflow runtime is missing; reinstall GhostAP"
             )
 
-        node_bin = shutil.which("node")
+        node_bin = resolve_executable("node", which_fn=shutil.which)
         if not node_bin:
             raise RuntimeError("Node.js not found in PATH")
 

@@ -10,6 +10,7 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
+from ...utils.env import resolve_executable
 from ..provider import ACPProvider, ToolRegistry, tool_registry
 
 logger = logging.getLogger(__name__)
@@ -278,7 +279,7 @@ class CodexACPProvider(GenericACPProvider):
             return False
 
     def _fallback_available(self) -> bool:
-        return shutil.which("npx") is not None
+        return resolve_executable("npx", which_fn=shutil.which) is not None
 
     def check_availability(self) -> bool:
         return self._native_available() or self._fallback_available()

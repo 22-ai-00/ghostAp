@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..utils.env import build_clean_env
+from ..utils.env import build_clean_env, resolve_executable
 from .native_commands import normalize_native_tool_key
 
 logger = logging.getLogger(__name__)
@@ -291,7 +291,7 @@ def _run_agy_slash_probe(
         return None, "", "probe timeout budget exhausted"
 
     cli_cmd = str(command or "agy").strip() or "agy"
-    agy_bin = shutil.which(cli_cmd)
+    agy_bin = resolve_executable(cli_cmd, which_fn=shutil.which)
     if not agy_bin:
         return None, "", f"未检测到 {cli_cmd} CLI 可执行文件"
 
@@ -683,7 +683,7 @@ def collect_tool_usage_snapshot(
         )
 
     cli_cmd = "agy-b" if tool_key == "agy_b" else "agy"
-    if not shutil.which(cli_cmd):
+    if not resolve_executable(cli_cmd, which_fn=shutil.which):
         return ToolUsageSnapshot(
             tool_name=tool_key,
             cwd=str(cwd or ""),
@@ -793,7 +793,7 @@ def collect_tool_settings_snapshot(
 
     if tool_key in {"agy", "agy_b"}:
         cli_cmd = "agy-b" if tool_key == "agy_b" else "agy"
-        if shutil.which(cli_cmd):
+        if resolve_executable(cli_cmd, which_fn=shutil.which):
             cfg_data, cfg_resp, cfg_err = _run_agy_slash_probe(
                 "/config",
                 cwd=cwd,

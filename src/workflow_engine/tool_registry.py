@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional
 
+from ..utils.env import resolve_executable
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -352,10 +354,10 @@ def _discover_tool_capabilities(*, cwd: str | None = None) -> dict[str, ToolCapa
         available = False
         if is_cli_backend(tool_name):
             cli_cmd = cli_command_for_agent(tool_name)
-            available = shutil.which(cli_cmd) is not None
+            available = resolve_executable(cli_cmd, which_fn=shutil.which) is not None
         else:
-            if shutil.which(spec.cli_name) is not None or (
-                spec.cli_name != tool_name and shutil.which(tool_name) is not None
+            if resolve_executable(spec.cli_name, which_fn=shutil.which) is not None or (
+                spec.cli_name != tool_name and resolve_executable(tool_name, which_fn=shutil.which) is not None
             ):
                 available = True
                 try:
@@ -942,7 +944,7 @@ def _discover_acp_tools(*, require_available: bool = False) -> dict[str, str]:
             # performs its normal capability checks and fallbacks later.
             if is_cli_backend(name):
                 cli_cmd = cli_command_for_agent(name)
-                available = shutil.which(cli_cmd) is not None
+                available = resolve_executable(cli_cmd, which_fn=shutil.which) is not None
             else:
                 cfg_bin = getattr(getattr(provider, "_config", None), "binary_name", None)
                 spec = get_backend_spec(name)
@@ -951,8 +953,8 @@ def _discover_acp_tools(*, require_available: bool = False) -> dict[str, str]:
                     if isinstance(cfg_bin, str) and cfg_bin.strip()
                     else None
                 ) or (spec.cli_name if spec is not None else None) or name
-                if shutil.which(binary) is not None or (
-                    binary != name and shutil.which(name) is not None
+                if resolve_executable(binary, which_fn=shutil.which) is not None or (
+                    binary != name and resolve_executable(name, which_fn=shutil.which) is not None
                 ):
                     available = True
                     try:

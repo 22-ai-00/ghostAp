@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from ..acp.models import ACPEvent, ACPEventType, PromptResult
 from ..acp.prompt_generation import PromptGenerationTracker
+from ..utils.env import resolve_executable
 from ..utils.errors import get_error_detail
 from .process_cleanup import has_live_descendant_processes
 from .protocol import _PromptRetryMixin
@@ -126,7 +127,7 @@ class _BaseCLISession(_PromptRetryMixin, PromptGenerationTracker):
     def start(self, startup_timeout: float = 60) -> str:
         del startup_timeout
         hooks = self._module_hooks()
-        if not hooks.which(self._cfg.command):
+        if not resolve_executable(self._cfg.command, which_fn=hooks.which):
             raise RuntimeError(f"未找到 {self._missing_binary_prefix} 可执行文件: {self._cfg.command}")
         return self.session_id
 
