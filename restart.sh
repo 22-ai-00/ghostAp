@@ -303,7 +303,8 @@ ensure_standard_bin_path() {
 }
 
 refresh_uv_path() {
-    ensure_standard_bin_path
+    # Only expose directories containing uv so unrelated host tools (e.g. brew)
+    # do not leak into ensure_uv_available() fallbacks.
     if command -v uv >/dev/null 2>&1; then
         return 0
     fi

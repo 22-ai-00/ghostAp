@@ -1279,7 +1279,7 @@ command -v uv
     assert result.stdout.strip() == str(uv_bin)
 
 
-def test_refresh_uv_path_appends_standard_bin_dirs_even_when_uv_is_present(tmp_path):
+def test_ensure_standard_bin_path_appends_dirs_preserving_precedence(tmp_path):
     sys_bin = _build_isolated_bin(tmp_path)
     home_dir = tmp_path / "home"
     local_bin = home_dir / ".local" / "bin"
@@ -1293,7 +1293,7 @@ def test_refresh_uv_path_appends_standard_bin_dirs_even_when_uv_is_present(tmp_p
     shell = r'''
 export GHOSTAP_RESTART_LIBRARY_ONLY=1
 source "$1"
-refresh_uv_path
+ensure_standard_bin_path
 printf '%s\n' "$PATH"
 '''
     result = subprocess.run(
@@ -1311,6 +1311,36 @@ printf '%s\n' "$PATH"
     for system_extra in ("/opt/homebrew/bin", "/usr/local/bin"):
         if Path(system_extra).is_dir():
             assert system_extra in path_parts
+
+
+def test_refresh_uv_path_does_not_leak_unrelated_standard_bin_dirs(tmp_path):
+    sys_bin = _build_isolated_bin(tmp_path)
+    home_dir = tmp_path / "home"
+    local_bin = home_dir / ".local" / "bin"
+    npm_bin = home_dir / ".npm-global" / "bin"
+    local_bin.mkdir(parents=True)
+    npm_bin.mkdir(parents=True)
+
+    shell = r'''
+export GHOSTAP_RESTART_LIBRARY_ONLY=1
+source "$1"
+refresh_uv_path || true
+printf '%s\n' "$PATH"
+'''
+    result = subprocess.run(
+        ["bash", "-c", shell, "bash", str(RESTART_SCRIPT)],
+        env={"PATH": str(sys_bin), "HOME": str(home_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    path_parts = result.stdout.strip().split(":")
+    assert str(npm_bin) not in path_parts
+    for system_extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if not (Path(system_extra) / "uv").is_file():
+            assert system_extra not in path_parts
 
 
 def test_macos_service_launch_bootstraps_standard_bin_path_under_minimal_env(tmp_path):
