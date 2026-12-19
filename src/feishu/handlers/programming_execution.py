@@ -123,11 +123,22 @@ class ProgrammingExecutionMixin:
                     self.mode_name, chat_id[:12] if chat_id else "?",
                     project_id or "-", (thread_id or "-")[:12], self.mode_name,
                 )
+                failure_reason: Optional[str] = None
+                if callable(getattr(type(self), "consume_last_enter_mode_failure", None)):
+                    failure_reason = self.consume_last_enter_mode_failure(
+                        chat_id,
+                        project_id=project_id,
+                        thread_id=thread_id,
+                    )
+                fail_msg = UI_TEXT["mode_session_fail_msg"].format(
+                    name=self.mode_name,
+                    cmd=self.mode_name.lower(),
+                )
+                if failure_reason:
+                    fail_msg = f"{fail_msg}\n原因：{failure_reason}"
                 self.reply_text(
                     message_id,
-                    fmt.format_warning(
-                        UI_TEXT["mode_session_fail_msg"].format(name=self.mode_name, cmd=self.mode_name.lower())
-                    ),
+                    fmt.format_warning(fail_msg),
                     reply_in_thread=True if thread_id else None,
                 )
                 return

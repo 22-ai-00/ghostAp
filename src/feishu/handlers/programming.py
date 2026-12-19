@@ -22,7 +22,7 @@ from ...project import (
     get_project_acp_model_name,
     get_project_acp_tool_name,
 )
-from ...utils.errors import get_error_detail, log_exception
+from ...utils.errors import classify_startup_failure_reason, get_error_detail, log_exception
 from ..emoji import EmojiReaction
 from ..message_formatter import FeishuMessageFormatter as fmt
 from .base import BaseHandler
@@ -149,6 +149,8 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
         self._current_model: Optional[str] = None
         self._scoped_models: dict[tuple[str, str], Optional[str]] = {}
         self._scoped_models_lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
+        self._enter_mode_failures: dict[tuple[str, str, str], str] = {}
+        self._enter_mode_failures_lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
         self._active_programming_runs: dict[
             tuple[str, str, str], _ActiveProgrammingRun
         ] = {}
@@ -166,6 +168,83 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
             lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
             self._scoped_models_lock = lock
         return state, lock
+
+    def _enter_mode_failures_state(
+        self,
+    ) -> tuple[dict[tuple[str, str, str], str], threading.Lock]:
+        state = self.__dict__.get("_enter_mode_failures")
+        lock = self.__dict__.get("_enter_mode_failures_lock")
+        if state is None:
+            state = {}
+            self._enter_mode_failures = state
+        if lock is None:
+            lock = threading.Lock()  # leaf lock: never held while acquiring a LockLevel lock
+            self._enter_mode_failures_lock = lock
+        return state, lock
+
+    @staticmethod
+    def _enter_mode_failure_key(
+        chat_id: Optional[str],
+        project_id: Optional[str],
+        thread_id: Optional[str],
+    ) -> tuple[str, str, str]:
+        return (
+            str(chat_id or "").strip(),
+            str(project_id or "").strip(),
+            str(thread_id or "").strip(),
+        )
+
+    def _clear_enter_mode_failure(
+        self,
+        chat_id: Optional[str],
+        *,
+        project_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+    ) -> None:
+        key = self._enter_mode_failure_key(chat_id, project_id, thread_id)
+        if not key[0]:
+            return
+        state, lock = self._enter_mode_failures_state()
+        with lock:
+            state.pop(key, None)
+
+    def _record_enter_mode_failure(
+        self,
+        chat_id: Optional[str],
+        *,
+        project_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+        reason: Optional[str],
+    ) -> None:
+        cleaned = str(reason or "").strip()
+        if not cleaned:
+            return
+        key = self._enter_mode_failure_key(chat_id, project_id, thread_id)
+        if not key[0]:
+            return
+        state, lock = self._enter_mode_failures_state()
+        with lock:
+            if key in state:
+                state.pop(key, None)
+            elif len(state) >= 64:
+                oldest = next(iter(state))
+                state.pop(oldest, None)
+            state[key] = cleaned
+
+    def consume_last_enter_mode_failure(
+        self,
+        chat_id: str,
+        *,
+        project_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+    ) -> Optional[str]:
+        """Pop and return the safe failure reason recorded by a silent ``enter_mode``."""
+        key = self._enter_mode_failure_key(chat_id, project_id, thread_id)
+        if not key[0]:
+            return None
+        state, lock = self._enter_mode_failures_state()
+        with lock:
+            return state.pop(key, None)
 
     @staticmethod
     def _model_scope_key(
@@ -794,9 +873,15 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
         from ...thread import get_current_thread_id
 
         project_id = project.project_id if project else None
+        initial_project_id = project_id
 
         if thread_id is None and inherit_thread_context:
             thread_id = get_current_thread_id()
+        self._clear_enter_mode_failure(
+            chat_id,
+            project_id=initial_project_id,
+            thread_id=thread_id,
+        )
         if not thread_id and self._is_in_this_mode(chat_id, project_id=project_id):
             manager = self._get_session_manager()
             live_session = manager.get_session(
@@ -853,7 +938,22 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
         if project:
             valid, path_msg = self.project_manager.validate_project_path(project.project_id)
             if not valid:
-                if not silent:
+                if silent:
+                    reason = "项目路径无效，请检查项目目录后重试"
+                    self._record_enter_mode_failure(
+                        chat_id,
+                        project_id=project_id,
+                        thread_id=thread_id,
+                        reason=reason,
+                    )
+                    if initial_project_id is None and project_id:
+                        self._record_enter_mode_failure(
+                            chat_id,
+                            project_id=None,
+                            thread_id=thread_id,
+                            reason=reason,
+                        )
+                else:
                     self.reply_text(message_id, UI_TEXT["mode_invalid_project_path"].format(msg=path_msg))
                 return False
 
@@ -887,7 +987,22 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
                 "[%s] enter_mode session startup timed out (silent=%s): %s",
                 self.mode_name, silent, get_error_detail(e),
             )
-            if not silent:
+            if silent:
+                reason = classify_startup_failure_reason(e, tool_name=self.mode_name)
+                self._record_enter_mode_failure(
+                    chat_id,
+                    project_id=project_id,
+                    thread_id=thread_id,
+                    reason=reason,
+                )
+                if initial_project_id is None and project_id:
+                    self._record_enter_mode_failure(
+                        chat_id,
+                        project_id=None,
+                        thread_id=thread_id,
+                        reason=reason,
+                    )
+            else:
                 self.send_error_card(
                     chat_id,
                     e,
@@ -901,7 +1016,22 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
                 self.mode_name, silent, get_error_detail(e),
                 exc_info=True,
             )
-            if not silent:
+            if silent:
+                reason = classify_startup_failure_reason(e, tool_name=self.mode_name)
+                self._record_enter_mode_failure(
+                    chat_id,
+                    project_id=project_id,
+                    thread_id=thread_id,
+                    reason=reason,
+                )
+                if initial_project_id is None and project_id:
+                    self._record_enter_mode_failure(
+                        chat_id,
+                        project_id=None,
+                        thread_id=thread_id,
+                        reason=reason,
+                    )
+            else:
                 self.send_error_card(
                     chat_id,
                     e,
@@ -909,6 +1039,18 @@ class ProgrammingModeHandler(ProgrammingExecutionMixin, BaseHandler):
                     origin_message_id=message_id,
                 )
             return False
+
+        self._clear_enter_mode_failure(
+            chat_id,
+            project_id=project_id,
+            thread_id=thread_id,
+        )
+        if initial_project_id != project_id:
+            self._clear_enter_mode_failure(
+                chat_id,
+                project_id=initial_project_id,
+                thread_id=thread_id,
+            )
 
         if activate_mode and not thread_id:
             self._enter_mode_on_manager(chat_id, project_id=project_id)

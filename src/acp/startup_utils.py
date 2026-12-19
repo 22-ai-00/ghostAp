@@ -389,7 +389,10 @@ class SessionStartupCoordinator:
         except (RuntimeError, OSError, TypeError, ValueError):
             logger.debug("[ACP:%s] session telemetry on_session_start_failed error", agent_type.upper(), exc_info=True)
         label = f"{agent_type} 会话" if backend == StartupBackend.CLI else f"{agent_type} ACP Server "
-        raise RuntimeError(f"启动 {label}失败{spec}（已重试 {int(retry_plan.attempts)} 次）: {detail}".replace("  失败", " 失败"))
+        message = f"启动 {label}失败{spec}（已重试 {int(retry_plan.attempts)} 次）: {detail}".replace("  失败", " 失败")
+        if last_err is not None:
+            raise RuntimeError(message) from last_err
+        raise RuntimeError(message)
 
     def start(self, request: SessionStartupRequest) -> SessionStartupResult:
         deadline = request.deadline_monotonic

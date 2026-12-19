@@ -1,7 +1,9 @@
 import asyncio
 import logging
+import os
 import re
-from typing import Union
+from collections.abc import Iterator
+from typing import Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +16,7 @@ __all__ = [
     "fmt_exception",
     "log_exception",
     "safe_error_message",
+    "classify_startup_failure_reason",
     "redact_sensitive",
 ]
 
@@ -97,6 +100,106 @@ _SENSITIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"0x[0-9a-fA-F]+"),  # Memory addresses
     re.compile(r"(password|secret|token|key|credential)s?\s*[=:]", re.IGNORECASE),  # Bare credential labels
 )
+
+_SAFE_CMD_BASENAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+_MISSING_EXEC_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"未找到\s*(?:.+?)\s*可执行文件(?:\s*[:：]\s*([^\s（()）]+))?"),
+    re.compile(r"未检测到\s*([^\s]+)\s*CLI\s*可执行文件"),
+    re.compile(r"`?([A-Za-z0-9._/-]+)`?\s+(?:was\s+)?not\s+found(?:\s+in\s+PATH)?", re.IGNORECASE),
+)
+_MISSING_EXEC_GENERIC_RE = re.compile(r"not found in PATH|No such file or directory", re.IGNORECASE)
+_INVALID_MODEL_RE = re.compile(
+    r"invalid\s+(?:agy|acp|codex|claude|freehand|model)|unsupported\s+model",
+    re.IGNORECASE,
+)
+
+
+def _iter_exception_chain(
+    exc: BaseException,
+    *,
+    max_depth: int = _CHAIN_MAX_DEPTH,
+) -> Iterator[BaseException]:
+    """Yield *exc* and chained ``__cause__`` / ``__context__`` errors without cycles."""
+    seen: set[int] = set()
+    stack: list[tuple[BaseException, int]] = [(exc, 0)]
+    while stack:
+        current, depth = stack.pop(0)
+        obj_id = id(current)
+        if obj_id in seen or depth > max_depth:
+            continue
+        seen.add(obj_id)
+        yield current
+        if depth >= max_depth:
+            continue
+        for attr in ("__cause__", "__context__"):
+            chained = getattr(current, attr, None)
+            if isinstance(chained, BaseException) and id(chained) not in seen:
+                stack.append((chained, depth + 1))
+
+
+def _safe_command_basename(raw_cmd: str | None) -> str:
+    """Extract a safe command basename without exposing filesystem paths."""
+    if not raw_cmd:
+        return ""
+    stripped = str(raw_cmd).strip().strip("`'\"")
+    if not stripped:
+        return ""
+    basename = os.path.basename(stripped)
+    return basename if _SAFE_CMD_BASENAME_RE.match(basename) else ""
+
+
+def classify_startup_failure_reason(
+    exc: BaseException,
+    *,
+    tool_name: str = "",
+) -> Optional[str]:
+    """Classify a backend startup exception into a safe, actionable Chinese hint.
+
+    Returns ``None`` when the exception does not match a known category so
+    callers keep their existing generic safe fallback message.
+    """
+    label = str(tool_name or "").strip()
+    prefix = f"{label} " if label else "ACP "
+    target = label or "ACP"
+
+    chain = list(_iter_exception_chain(exc))
+
+    # 1. Stale running process / module import mismatch
+    if any(isinstance(err, ImportError) for err in chain):
+        return "检测到本地代码或依赖已变更，运行中服务模块不一致，请执行 ./restart.sh 重启本地服务后重试"
+
+    # 2. Startup timeout
+    if classify_timeout(exc):
+        return f"{prefix}会话启动超时，请重试"
+
+    # 3. Missing CLI/ACP executable
+    for err in chain:
+        msg = str(err) if err is not None else ""
+        if not msg:
+            continue
+        for pattern in _MISSING_EXEC_PATTERNS:
+            match = pattern.search(msg)
+            if match:
+                raw_cmd = match.group(1) if match.lastindex and match.lastindex >= 1 else None
+                cmd_basename = _safe_command_basename(raw_cmd)
+                if cmd_basename:
+                    return f"未找到 {target} 可执行文件（{cmd_basename}），请检查 CLI 安装与 PATH 环境后重试"
+                return f"未找到 {target} 可执行文件，请检查 CLI 安装与 PATH 环境后重试"
+        if _MISSING_EXEC_GENERIC_RE.search(msg):
+            return f"未找到 {target} 可执行文件，请检查 CLI 安装与 PATH 环境后重试"
+    if any(isinstance(err, FileNotFoundError) for err in chain):
+        return f"未找到 {target} 可执行文件或工作目录不存在，请检查 CLI 安装与项目路径后重试"
+
+    # 4. Permission error
+    if any(isinstance(err, PermissionError) for err in chain):
+        return f"{prefix}启动权限不足，请检查 CLI 可执行权限或项目目录权限后重试"
+
+    # 5. Invalid model/configuration
+    for err in chain:
+        if isinstance(err, ValueError) and _INVALID_MODEL_RE.search(str(err) or ""):
+            return f"{prefix}模型配置无效或不受支持，请返回模型选择重新选择"
+
+    return None
 
 
 def sanitize_futures_msg(msg: str) -> str:

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ...mode.backends import BACKEND_META_BY_KEY
 from ...project import get_project_acp_model_name, get_project_acp_tool_name
 from ...tasking import TaskStatus
-from ...utils.errors import safe_error_message
+from ...utils.errors import classify_startup_failure_reason, safe_error_message
 
 if TYPE_CHECKING:
     from ...project import ProjectContext
@@ -1531,6 +1531,9 @@ class ACPActivationMixin:
                 if hasattr(handler, "current_model"):
                     handler.current_model = previous_handler_model
 
+            tool_spec = BACKEND_META_BY_KEY.get(tool)
+            tool_label = tool_spec.display_name if tool_spec is not None else tool.upper()
+
             try:
                 activation_effect = self._enter_mode_with_acp_model(
                     message_id,
@@ -1550,13 +1553,28 @@ class ACPActivationMixin:
                 )
                 if _owns_activation():
                     _rollback_handler_model()
-                _publish_failure(safe_error_message(exc))
+                _publish_failure(
+                    classify_startup_failure_reason(exc, tool_name=tool_label)
+                    or safe_error_message(exc)
+                )
                 return False
 
             if not activation_effect:
                 if _owns_activation():
                     _rollback_handler_model()
-                _publish_failure(_system_module().UI_TEXT["system_acp_activation_failed_safe"])
+                failure_reason: Optional[str] = None
+                if handler is not None and callable(
+                    getattr(type(handler), "consume_last_enter_mode_failure", None)
+                ):
+                    failure_reason = handler.consume_last_enter_mode_failure(
+                        chat_id,
+                        project_id=project_id,
+                        thread_id=thread_root_id,
+                    )
+                _publish_failure(
+                    failure_reason
+                    or _system_module().UI_TEXT["system_acp_activation_failed_safe"]
+                )
                 return False
 
             if isinstance(activation_effect, _system_module()._ACPActivationEffect):
