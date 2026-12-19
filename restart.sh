@@ -167,19 +167,23 @@ remove_launchctl_service() {
 start_service_process() {
     local mode="${1:-truncate}"
     local detach_cmd=()
+    ensure_standard_bin_path
     if command -v setsid >/dev/null 2>&1; then
         detach_cmd=(setsid)
     elif command -v launchctl >/dev/null 2>&1; then
         remove_launchctl_service || return 1
         unset VIRTUAL_ENV
+        # launchctl submit executes in launchd's minimal PATH rather than the
+        # caller's environment, and /bin/bash -lc does not read ~/.zprofile.
+        local launchctl_path_bootstrap='for d in "${HOME:+$HOME/.npm-global/bin}" "${HOME:+$HOME/.local/bin}" /opt/homebrew/bin /usr/local/bin; do [ -n "$d" ] && [ -d "$d" ] && case ":$PATH:" in *":$d:"*) ;; *) PATH="${PATH:+$PATH:}$d";; esac; done; export PATH; '
         if [ -x "$PYTHON_BIN" ]; then
             launchctl submit -l "$LAUNCHCTL_LABEL" -- /bin/bash -lc \
-                'cd "$1" && exec "$2" -m src.main >>"$3" 2>&1' \
+                "${launchctl_path_bootstrap}"'cd "$1" && exec "$2" -m src.main >>"$3" 2>&1' \
                 bash "$PROJECT_DIR" "$PYTHON_BIN" "$LOG_FILE" || return 1
         else
             ensure_uv_available || return 1
             launchctl submit -l "$LAUNCHCTL_LABEL" -- /bin/bash -lc \
-                'cd "$1" && exec uv run python -m src.main >>"$2" 2>&1' \
+                "${launchctl_path_bootstrap}"'cd "$1" && exec uv run python -m src.main >>"$2" 2>&1' \
                 bash "$PROJECT_DIR" "$LOG_FILE" || return 1
         fi
         STARTED_PID=$(wait_for_launchctl_service_pid) || return 1
@@ -275,7 +279,32 @@ venv_has_stale_entrypoint_shebang() {
     return 1
 }
 
+ensure_standard_bin_path() {
+    local candidate_dirs=()
+    if [ -n "${HOME:-}" ]; then
+        candidate_dirs+=(
+            "$HOME/.npm-global/bin"
+            "$HOME/.local/bin"
+        )
+    fi
+    candidate_dirs+=(
+        "/opt/homebrew/bin"
+        "/usr/local/bin"
+    )
+    local dir=""
+    for dir in "${candidate_dirs[@]}"; do
+        if [ -d "$dir" ]; then
+            case ":$PATH:" in
+                *":$dir:"*) ;;
+                *) export PATH="${PATH:+$PATH:}$dir" ;;
+            esac
+        fi
+    done
+}
+
 refresh_uv_path() {
+    # Only expose directories containing uv so unrelated host tools (e.g. brew)
+    # do not leak into ensure_uv_available() fallbacks.
     if command -v uv >/dev/null 2>&1; then
         return 0
     fi
@@ -552,6 +581,7 @@ start_service() {
     local start_elapsed=0
     local previous_running_pids=""
     echo "正在启动 GhostAP 服务..."
+    ensure_standard_bin_path
     local start_log_mode="$LOG_MODE"
     if [ "$start_log_mode" != "append" ]; then
         : > "$LOG_FILE"

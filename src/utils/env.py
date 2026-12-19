@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import getpass
 import os
+import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from typing import Optional
 
 # Keys that must be removed to avoid nested-session guard crashes
@@ -138,3 +140,43 @@ def build_clean_env(base: Optional[dict[str, str]] = None) -> dict[str, str]:
         explicit_home=None if base is None else env.get("HOME", ""),
     )
     return env
+
+
+def resolve_executable(
+    command: str,
+    *,
+    which_fn: Callable[..., Optional[str]] | None = None,
+    base_env: Optional[dict[str, str]] = None,
+) -> Optional[str]:
+    """Resolve *command* via ``PATH``, falling back to ``build_clean_env()['PATH']``.
+
+    Minimal service environments (e.g. macOS ``launchd`` or headless cron/systemd
+    units) often omit user/Homebrew binary directories such as
+    ``/opt/homebrew/bin``, ``~/.local/bin``, ``~/.npm-global/bin``, and
+    ``/usr/local/bin``.  When *which_fn* is a single-argument callable (such as
+    a test mock patching ``shutil.which`` with ``lambda name: ...``), the
+    ``path=`` fallback is skipped cleanly instead of raising ``TypeError``.
+    """
+    cmd = str(command or "").strip()
+    if not cmd:
+        return None
+    finder = which_fn if which_fn is not None else shutil.which
+    if base_env is not None:
+        search_path = str(build_clean_env(base_env).get("PATH") or "")
+        if not search_path:
+            return None
+        try:
+            return finder(cmd, path=search_path)
+        except TypeError:
+            return None
+    found = finder(cmd)
+    if found:
+        return found
+    current_path = os.environ.get("PATH", "")
+    fallback_path = str(build_clean_env().get("PATH") or "")
+    if not fallback_path or fallback_path == current_path:
+        return None
+    try:
+        return finder(cmd, path=fallback_path)
+    except TypeError:
+        return None

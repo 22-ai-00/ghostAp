@@ -31,6 +31,7 @@ from ..acp.models import (
     TerminalOutputProvenance,
     ToolCallInfo,
 )
+from ..utils.env import resolve_executable
 from .cli_base import _BaseCLISession, _CLIModuleHooks
 from .process_cleanup import terminate_and_reap_process_tree
 
@@ -720,7 +721,7 @@ class SyncAGYCLISession(_BaseCLISession):
         )
 
     def _ensure_session_ready(self, which: Callable[[str], Optional[str]]) -> None:
-        if not which(self._cfg.command):
+        if not resolve_executable(self._cfg.command, which_fn=which):
             raise RuntimeError(f"未找到 AGY CLI 可执行文件: {self._cfg.command}")
 
     def _mark_resumed_after_error(self) -> None:

@@ -1279,6 +1279,141 @@ command -v uv
     assert result.stdout.strip() == str(uv_bin)
 
 
+def test_ensure_standard_bin_path_appends_dirs_preserving_precedence(tmp_path):
+    sys_bin = _build_isolated_bin(tmp_path)
+    home_dir = tmp_path / "home"
+    local_bin = home_dir / ".local" / "bin"
+    npm_bin = home_dir / ".npm-global" / "bin"
+    local_bin.mkdir(parents=True)
+    npm_bin.mkdir(parents=True)
+    uv_bin = local_bin / "uv"
+    uv_bin.write_text("#!/bin/sh\necho uv\n", encoding="utf-8")
+    uv_bin.chmod(0o755)
+
+    shell = r'''
+export GHOSTAP_RESTART_LIBRARY_ONLY=1
+source "$1"
+ensure_standard_bin_path
+printf '%s\n' "$PATH"
+'''
+    result = subprocess.run(
+        ["bash", "-c", shell, "bash", str(RESTART_SCRIPT)],
+        env={"PATH": f"{local_bin}:{sys_bin}", "HOME": str(home_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    path_parts = result.stdout.strip().split(":")
+    assert path_parts[:2] == [str(local_bin), str(sys_bin)]
+    assert str(npm_bin) in path_parts
+    for system_extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if Path(system_extra).is_dir():
+            assert system_extra in path_parts
+
+
+def test_refresh_uv_path_does_not_leak_unrelated_standard_bin_dirs(tmp_path):
+    sys_bin = _build_isolated_bin(tmp_path)
+    home_dir = tmp_path / "home"
+    local_bin = home_dir / ".local" / "bin"
+    npm_bin = home_dir / ".npm-global" / "bin"
+    local_bin.mkdir(parents=True)
+    npm_bin.mkdir(parents=True)
+
+    shell = r'''
+export GHOSTAP_RESTART_LIBRARY_ONLY=1
+source "$1"
+refresh_uv_path || true
+printf '%s\n' "$PATH"
+'''
+    result = subprocess.run(
+        ["bash", "-c", shell, "bash", str(RESTART_SCRIPT)],
+        env={"PATH": str(sys_bin), "HOME": str(home_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    path_parts = result.stdout.strip().split(":")
+    assert str(npm_bin) not in path_parts
+    for system_extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if not (Path(system_extra) / "uv").is_file():
+            assert system_extra not in path_parts
+
+
+def test_macos_service_launch_bootstraps_standard_bin_path_under_minimal_env(tmp_path):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    script = checkout / "restart.sh"
+    shutil.copy2(RESTART_SCRIPT, script)
+    capture = tmp_path / "launchctl-argv"
+    home_dir = tmp_path / "home with space"
+    local_bin = home_dir / ".local" / "bin"
+    npm_bin = home_dir / ".npm-global" / "bin"
+    local_bin.mkdir(parents=True)
+    npm_bin.mkdir(parents=True)
+    fake_py = checkout / ".venv" / "bin" / "python"
+    fake_py.parent.mkdir(parents=True)
+    fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_py.chmod(0o755)
+
+    submit_shell = r'''
+export GHOSTAP_RESTART_LIBRARY_ONLY=1
+export CAPTURE="$2"
+source "$1"
+submitted=0
+command() {
+    if [ "$1" = "-v" ] && [ "$2" = "setsid" ]; then
+        return 1
+    fi
+    builtin command "$@"
+}
+launchctl() {
+    case "$1" in
+        print) [ "$submitted" = "1" ] && printf '%s\n' 'pid = 4242' ;;
+        submit)
+            printf '%s\n' "$@" > "$CAPTURE"
+            submitted=1
+            ;;
+    esac
+}
+start_service_process append
+'''
+    result = subprocess.run(
+        ["bash", "-c", submit_shell, "bash", str(script), str(capture)],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    argv = capture.read_text(encoding="utf-8").splitlines()
+    command_text = argv[argv.index("-lc") + 1]
+    assert "/opt/homebrew/bin" in command_text
+    assert "/usr/local/bin" in command_text
+    assert "$HOME/.local/bin" in command_text
+    assert "$HOME/.npm-global/bin" in command_text
+
+    # Execute only the PATH bootstrap prefix under a stripped launchd-like env.
+    bootstrap_prefix = command_text.split('cd "$1"', 1)[0]
+    probe = subprocess.run(
+        ["/bin/bash", "-lc", f'{bootstrap_prefix}printf "%s\\n" "$PATH"'],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    path_parts = probe.stdout.strip().split(":")
+    assert str(npm_bin) in path_parts
+    assert str(local_bin) in path_parts
+    for system_extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if Path(system_extra).is_dir():
+            assert system_extra in path_parts
+
+
 def test_ensure_uv_available_auto_installs_via_curl(tmp_path):
     sys_bin = _build_isolated_bin(tmp_path)
     home_dir = tmp_path / "home"

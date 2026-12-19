@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+from ..utils.env import build_clean_env, resolve_executable
 from .model_selection import compose_slash_model_effort, split_slash_model_effort
 from .options import ACPModelOption, ACPModelSelectionVariant
 
@@ -153,12 +154,10 @@ def _load_freehand_cached_models(home: Path) -> list[tuple[str, str]]:
 
 
 def _query_freehand_cli_models(timeout: float = 5.0) -> list[tuple[str, str]]:
-    binary = shutil.which("freehand")
+    binary = resolve_executable("freehand", which_fn=shutil.which)
     if not binary:
         return []
     try:
-        from ..utils.env import build_clean_env
-
         proc = subprocess.run(
             [binary, "models"],
             capture_output=True,

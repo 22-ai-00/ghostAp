@@ -248,11 +248,15 @@ def _auto_update_agent(command: str) -> bool:
 
     logger.info("[ACP] %s does not support ACP server mode, attempting auto-update...", command)
     try:
+        from ..utils.env import build_clean_env, resolve_executable
+
+        resolved_cmd = resolve_executable(command) or command
         p = subprocess.run(
-            [command, "update"],
+            [resolved_cmd, "update"],
             capture_output=True,
             text=True,
             timeout=auto_update_timeout,
+            env=build_clean_env(),
         )
         stdout = (p.stdout or "").strip()
         stderr = (p.stderr or "").strip()

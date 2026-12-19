@@ -14,6 +14,7 @@ from pathlib import Path
 from ..config import get_settings
 from ..mode.backends import ALL_BACKEND_METAS
 from ..utils.async_helpers import safe_wait_for
+from ..utils.env import resolve_executable
 from ..utils.text import get_acp_result_header_text
 from .agy_selection import (
     AGY_EFFORT_CONFIG_IDS,
@@ -248,7 +249,7 @@ def is_programming_tool_available(
             from ..agent_session.backend_resolver import cli_command_for_agent
 
             command = cli_command_for_agent(tool)
-            return bool(command and shutil.which(command))
+            return bool(command and resolve_executable(command, which_fn=shutil.which))
 
         return bool(
             tool_registry.get_availability(
