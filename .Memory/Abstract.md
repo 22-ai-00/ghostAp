@@ -1,5 +1,8 @@
 # GhostAP 项目记忆索引
 
+## 2026-12-19
+- **PR #1 极简 PATH 解析修复与合入** - 补齐 `resolve_executable()`、`restart.sh` 路径引导，并修 `refresh_uv_path` 泄漏致 macOS CI 失败 → [2026-12-19.md](2026-12-19.md)
+
 ## 2026-12-18
 - **Claude/Codex 第三方网关模型发现** - 读取本地代理 `/v1/models`、`display_name` 下拉与 `CODEX_CONFIG` 注入 → [2026-12-18.md](2026-12-18.md)
 
